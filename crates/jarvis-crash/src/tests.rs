@@ -46,7 +46,10 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new(b: &[u8]) -> Self {
         static ID: AtomicUsize = AtomicUsize::new(0);
-        let p = std::env::temp_dir().join(format!(
+        let raw_tmp = fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+        let tmp_str = raw_tmp.to_string_lossy();
+        let clean_tmp = PathBuf::from(tmp_str.strip_prefix(r"\\?\").unwrap_or(&tmp_str));
+        let p = clean_tmp.join(format!(
             "jarvis-crash-{}-{}.dmp",
             std::process::id(),
             ID.fetch_add(1, Ordering::Relaxed)

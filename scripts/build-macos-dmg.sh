@@ -59,7 +59,7 @@ for key in CFBundleVersion CFBundleShortVersionString; do
 done
 plutil -lint "$plist"
 for exe in Jarvis jarvis-daemon jarvis-ui jarvis-gateway; do
-  lipo -verify_arch "$ARCH" "$BIN/$exe"
+  lipo "$BIN/$exe" -verify_arch "$ARCH"
   cp "$BIN/$exe" "$APP/Contents/MacOS/$exe"
   chmod +x "$APP/Contents/MacOS/$exe"
 done
