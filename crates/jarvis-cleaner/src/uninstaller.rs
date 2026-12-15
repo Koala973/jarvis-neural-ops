@@ -855,8 +855,9 @@ mod tests {
     }
     #[test]
     fn temporary_tree_preview_and_remove() {
-        let root =
-            env::temp_dir().join(format!("SamplePlayer-{}-{}", std::process::id(), now_ms()));
+        let canonical = fs::canonicalize(env::temp_dir()).unwrap_or_else(|_| env::temp_dir());
+        let base = safety::absolute_path(&canonical).unwrap_or(canonical);
+        let root = base.join(format!("SamplePlayer-{}-{}", std::process::id(), now_ms()));
         fs::create_dir(&root).unwrap();
         fs::create_dir(root.join(".ssh")).unwrap();
         assert!(visit(&root, 0, Mode::DryRun, &mut empty()).is_err());
