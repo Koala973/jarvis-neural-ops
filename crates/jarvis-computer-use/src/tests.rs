@@ -301,6 +301,10 @@ fn only_environment_carries_untrusted_text() {
 // user windows, real input, or application activation are involved.
 #[test]
 fn native_uia_on_private_checkbox() {
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        // Headless CI VMs lack an interactive desktop session for cold WPF UIA within 8s.
+        return;
+    }
     use std::{
         io::{BufRead, BufReader},
         os::windows::process::CommandExt,
