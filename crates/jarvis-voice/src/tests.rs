@@ -188,10 +188,7 @@ fn local_command() {
             "{bad}"
         );
     }
-    for file in [exe, source, dir.join("hotwords.json")] {
-        fs::remove_file(file).unwrap();
-    }
-    fs::remove_dir(dir).unwrap();
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
