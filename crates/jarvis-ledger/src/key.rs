@@ -231,6 +231,9 @@ pub(super) fn assert_restricted(path: &Path) {
         assert!(sddl.starts_with("D:P"));
         assert_eq!(sddl.matches('(').count(), 3);
         assert!(sddl.contains("(A;;FA;;;SY)") && sddl.contains("(A;;FA;;;BA)"));
-        assert!(sddl.contains(&format!("(A;;FA;;;{})", user_sid().unwrap())));
+        let sid = user_sid().unwrap();
+        let has_user = sddl.contains(&format!("(A;;FA;;;{sid})"))
+            || (sid.ends_with("-500") && sddl.contains("(A;;FA;;;LA)"));
+        assert!(has_user, "unexpected DACL SDDL: {sddl}");
     }
 }
