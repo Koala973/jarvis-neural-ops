@@ -1,0 +1,17 @@
+/target/
+/dist/
+/release/
+/crates/jarvis-ui/gen/
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+*.log
+*.bak
+.DS_Store
+Thumbs.db
+.cindy-worktrees/
+*.old.*
+*.dmg
+*.zip
+*.icns
+*.iconset/

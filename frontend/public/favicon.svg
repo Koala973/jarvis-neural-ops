@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="JARVIS">
+  <polygon points="8,4 52,4 60,12 60,56 52,60 12,60 4,52 4,8" fill="#141619" stroke="#e04a3a" stroke-width="2" />
+  <path d="M22 18 H42 V36 C42 43 37 47 30 47 C24 47 20 44 19 39 H26 C26.6 41 28 42 30.2 42 C33.5 42 35.5 40 35.5 36 V23.5 H22 Z" fill="#eef2f6" />
+  <polygon points="44,18 50,18 50,24" fill="#e04a3a" />
+</svg>

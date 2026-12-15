@@ -1,0 +1,23 @@
+# 按可执行文件名匹配，忽略大小写和末尾 .exe。外置规则可以追加保护，内嵌保护始终生效。
+"系统与桌面" = [
+    "system", "smss", "csrss", "wininit", "winlogon", "services", "lsass",
+    "svchost", "dwm", "explorer", "ctfmon", "audiodg", "conhost", "fontdrvhost",
+    "sihost", "taskhostw", "searchhost", "startmenuexperiencehost", "registry",
+    "memory compression", "secure system", "shellExperienceHost", "runtimebroker",
+    "system idle process", "lsaiso", "spoolsv", "taskmgr", "textinputhost",
+]
+"Jarvis 自身" = ["jarvis-daemon", "jarvis-ui", "jarvis-gateway"]
+"AI 宿主与协同代理" = [
+    "cindy", "agy", "antigravity", "orca",
+    "codex", "codex-windows-sandbox-service", "claude",
+]
+"反作弊与安全软件" = [
+    "vgtray", "vgc", "easyanticheat", "easyanticheat_eos", "beservice",
+    "sguard64", "sguardsvc64", "msmpeng", "securityhealthservice",
+    "huorong", "360tray", "hhips", "hipsdaemon", "securityhealthsystray",
+]
+"外设、显卡与音视频" = [
+    "nvcontainer", "nvdisplay.container", "radeonsoftware", "lghub_agent",
+    "razer synapse", "discord", "kook", "obs64", "voicemeeter", "voicemeeterpro",
+    "voicemeeter8", "voicemeeterx64", "voicemeeterprox64", "voicemeeter8x64",
+]

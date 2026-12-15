@@ -1,0 +1,12 @@
+[package]
+name = "jarvis-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+jarvis-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Security_Cryptography"] }

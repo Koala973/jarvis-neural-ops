@@ -1,0 +1,121 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        type: string
+        required: true
+        default: v0.1.0
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  CARGO_TARGET_DIR: target
+  MACOSX_DEPLOYMENT_TARGET: '13.0'
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Validate version
+        shell: bash
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || format('refs/tags/{0}', inputs.tag) }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - run: cargo build --release --workspace --locked
+      - run: pwsh -File scripts/package-release.ps1 -Version $env:TAG -SkipStopRunning
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: release/Jarvis-NeuralOps-${{ env.TAG }}-win64.zip
+          if-no-files-found: error
+
+  build-macos:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - name: Validate version
+        shell: bash
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || format('refs/tags/{0}', inputs.tag) }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - run: cargo build --release --workspace --locked
+      - run: bash scripts/build-macos-dmg.sh "$TAG" --skip-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: release/Jarvis-NeuralOps-${{ env.TAG }}-macos-arm64.dmg
+          if-no-files-found: error
+
+  publish-release:
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: artifacts
+      - name: Publish both packages and checksums
+        working-directory: artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          win="Jarvis-NeuralOps-$TAG-win64.zip"
+          mac="Jarvis-NeuralOps-$TAG-macos-arm64.dmg"
+          sha256sum "$win" "$mac" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          **JARVIS // NEURAL OPS** · System telemetry, diagnostics and approval-based desktop actions.
+
+          Verify SHA256SUMS.txt first. Extract the Windows ZIP and run Jarvis.exe. On Apple silicon, drag Jarvis.app into Applications. The macOS build is ad-hoc signed and has no Apple notarization.
+
+          **贾维斯** · 实时遥测、系统诊断与需审批的桌面操作。
+
+          请先核对 SHA256SUMS.txt。Windows 解压后运行 Jarvis.exe。Apple 芯片 Mac 请将 Jarvis.app 拖入「应用程序」。macOS 版本使用临时签名，未经 Apple 公证。
+          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$win" "$mac" SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" "$win" "$mac" SHA256SUMS.txt --verify-tag \
+              --title "JARVIS // NEURAL OPS $TAG" --notes-file notes.md
+          fi

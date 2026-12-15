@@ -1,0 +1,230 @@
+# JARVIS // NEURAL OPS — Windows BSOD & Crash Forensics Knowledge Base
+# Owned by Worker w5-crash-engine.
+
+[[stop_codes]]
+code_hex = "0x00000116"
+name = "VIDEO_TDR_FAILURE"
+category = "gpu_driver"
+severity = "critical"
+summary = "显卡驱动在超时检测与恢复（TDR）窗口内未能响应，常伴随黑屏闪退或 Display 4101 警告。"
+steps = [
+  "检查事件日志中的 Display 4101 与最近显卡驱动更新记录",
+  "优先回退至官方 WHQL 稳定版驱动或执行清洁安装",
+  "排查显卡超频/降压、供电线接触及游戏覆盖层冲突"
+]
+
+[[stop_codes]]
+code_hex = "0x00000124"
+name = "WHEA_UNCORRECTABLE_ERROR"
+category = "hardware"
+severity = "critical"
+summary = "WHEA报告不可纠正的硬件错误，单凭处理器编号无法判定坏核。"
+steps = ["核对WHEA错误源和温度记录","仅有超频或降压历史时才记录配置并逐项恢复默认复测"]
+
+[[stop_codes]]
+code_hex = "0x0000001A"
+name = "MEMORY_MANAGEMENT"
+category = "memory"
+severity = "critical"
+summary = "内存管理器检测到严重异常，驱动写坏内存也可能触发。"
+steps = ["核对近期驱动","运行内存诊断并对照默认内存参数"]
+
+[[stop_codes]]
+code_hex = "0x00000050"
+name = "PAGE_FAULT_IN_NONPAGED_AREA"
+category = "memory"
+severity = "critical"
+summary = "内核引用了无效的非分页内存地址。"
+steps = ["对比重复故障地址和近期驱动","检查内存稳定性"]
+
+[[stop_codes]]
+code_hex = "0x0000000A"
+name = "IRQL_NOT_LESS_OR_EQUAL"
+category = "driver"
+severity = "critical"
+summary = "高中断级别下访问了无效地址或可分页内存。"
+steps = ["核对第四参数对应的指令地址","对照近期驱动变更和调用栈"]
+
+[[stop_codes]]
+code_hex = "0x000000D1"
+name = "DRIVER_IRQL_NOT_LESS_OR_EQUAL"
+category = "driver"
+severity = "critical"
+summary = "驱动在不合适的中断级别访问内存。"
+steps = ["解析第四参数定位指令","核对网卡和存储驱动更新"]
+
+[[stop_codes]]
+code_hex = "0x0000003B"
+name = "SYSTEM_SERVICE_EXCEPTION"
+category = "driver"
+severity = "critical"
+summary = "执行系统服务时发生异常。"
+steps = ["核对异常码和第二参数对应的指令地址","比对近期驱动版本"]
+
+[[stop_codes]]
+code_hex = "0x0000007E"
+name = "SYSTEM_THREAD_EXCEPTION_NOT_HANDLED"
+category = "driver"
+severity = "critical"
+summary = "系统线程发生未处理异常。"
+steps = ["用调试器检查第二参数和上下文记录","对照近期驱动变更"]
+
+[[stop_codes]]
+code_hex = "0x00000133"
+name = "DPC_WATCHDOG_VIOLATION"
+category = "driver"
+severity = "critical"
+summary = "延迟过程调用或高优先级执行持续过久。"
+steps = ["依据第一参数区分单次和累计超时","检查存储及设备驱动的延迟记录"]
+
+[[stop_codes]]
+code_hex = "0x000000EF"
+name = "CRITICAL_PROCESS_DIED"
+category = "system"
+severity = "critical"
+summary = "关键系统进程或线程意外终止。"
+steps = ["确认终止对象","检查此前的磁盘及系统文件异常"]
+
+[[stop_codes]]
+code_hex = "0x0000007A"
+name = "KERNEL_DATA_INPAGE_ERROR"
+category = "storage"
+severity = "critical"
+summary = "内核数据页无法读入内存。"
+steps = ["先备份重要资料","检查第二参数的I/O状态与磁盘健康"]
+
+[[stop_codes]]
+code_hex = "0x00000024"
+name = "NTFS_FILE_SYSTEM"
+category = "storage"
+severity = "critical"
+summary = "NTFS文件系统处理发生错误。"
+steps = ["先备份重要资料","核对文件系统和磁盘日志"]
+
+[[stop_codes]]
+code_hex = "0x00000154"
+name = "UNEXPECTED_STORE_EXCEPTION"
+category = "storage"
+severity = "critical"
+summary = "内核存储组件捕获到意外异常。"
+steps = ["先备份重要资料","检查磁盘健康与控制器驱动"]
+
+[[stop_codes]]
+code_hex = "0x0000009F"
+name = "DRIVER_POWER_STATE_FAILURE"
+category = "power"
+severity = "critical"
+summary = "驱动未能正常完成电源状态转换。"
+steps = ["核对休眠唤醒时间","检查阻塞的电源请求及相关设备驱动"]
+
+[[stop_codes]]
+code_hex = "0x00000101"
+name = "CLOCK_WATCHDOG_TIMEOUT"
+category = "hardware"
+severity = "critical"
+summary = "逻辑处理器未及时响应时钟中断。"
+steps = ["检查散热与固件版本","若改过电压则记录后对照默认参数"]
+
+[[stop_codes]]
+code_hex = "0x00000139"
+name = "KERNEL_SECURITY_CHECK_FAILURE"
+category = "memory"
+severity = "critical"
+summary = "内核检测到关键数据结构损坏。"
+steps = ["依据第一参数确定损坏类型","比对重复栈和第三方驱动"]
+
+[[stop_codes]]
+code_hex = "0x0000010E"
+name = "VIDEO_MEMORY_MANAGEMENT_INTERNAL"
+category = "gpu_driver"
+severity = "critical"
+summary = "视频内存管理器检测到内部错误。"
+steps = ["检查显示驱动历史","对照默认显存设置复测"]
+
+[[stop_codes]]
+code_hex = "0x00000119"
+name = "VIDEO_SCHEDULER_INTERNAL_ERROR"
+category = "gpu_driver"
+severity = "critical"
+summary = "视频调度器检测到严重错误。"
+steps = ["核对第一参数和显示日志","对照官方稳定驱动"]
+
+[[stop_codes]]
+code_hex = "0x0000001E"
+name = "KMODE_EXCEPTION_NOT_HANDLED"
+category = "driver"
+severity = "critical"
+summary = "内核模式程序产生未处理异常。"
+steps = ["核对异常码与指令地址","比对最近安装的设备驱动"]
+
+[[stop_codes]]
+code_hex = "0x0000004E"
+name = "PFN_LIST_CORRUPT"
+category = "memory"
+severity = "critical"
+summary = "页帧号列表损坏，驱动和内存均需排查。"
+steps = ["核对第一参数","检查内存及驱动版本"]
+
+[[stop_codes]]
+code_hex = "0x0000007F"
+name = "UNEXPECTED_KERNEL_MODE_TRAP"
+category = "hardware"
+severity = "critical"
+summary = "内核捕获到无法处理的处理器陷阱。"
+steps = ["确认陷阱类型","检查内核栈和内存稳定性"]
+
+[[stop_codes]]
+code_hex = "0x000000C2"
+name = "BAD_POOL_CALLER"
+category = "driver"
+severity = "critical"
+summary = "内核组件发出了无效的内存池请求。"
+steps = ["核对第一参数","查找重复出现的内存池调用者"]
+
+[[stop_codes]]
+code_hex = "0x000000F4"
+name = "CRITICAL_OBJECT_TERMINATION"
+category = "system"
+severity = "critical"
+summary = "关键系统对象意外终止。"
+steps = ["确认终止进程","核对故障前存储和进程错误"]
+
+[[stop_codes]]
+code_hex = "0x000000BE"
+name = "ATTEMPTED_WRITE_TO_READONLY_MEMORY"
+category = "driver"
+severity = "critical"
+summary = "内核组件尝试写入只读内存。"
+steps = ["核对目标地址","检查重复出现的驱动栈帧"]
+
+[[stop_codes]]
+code_hex = "0x00000019"
+name = "BAD_POOL_HEADER"
+category = "memory"
+severity = "critical"
+summary = "内核内存池头部损坏。"
+steps = ["分析内存池分配记录","核对驱动更新和内存诊断"]
+
+[[stop_codes]]
+code_hex = "0x000000EA"
+name = "THREAD_STUCK_IN_DEVICE_DRIVER"
+category = "gpu_driver"
+severity = "critical"
+summary = "设备驱动线程长时间未能退出循环。"
+steps = ["比对图形负载和显示日志","核对显卡驱动版本"]
+
+[[stop_codes]]
+code_hex = "0x0000009C"
+name = "MACHINE_CHECK_EXCEPTION"
+category = "hardware"
+severity = "critical"
+summary = "处理器报告机器检查异常。"
+steps = ["核对硬件错误日志","检查散热和供电记录"]
+
+[[stop_codes]]
+code_hex = "0x0000002E"
+name = "DATA_BUS_ERROR"
+category = "memory"
+severity = "critical"
+summary = "数据总线检测到错误。"
+steps = ["检查内存诊断结果","核对硬件变更时间"]

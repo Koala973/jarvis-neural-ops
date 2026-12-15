@@ -1,0 +1,14 @@
+[package]
+name = "jarvis-cleaner"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+jarvis-protocol.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+rayon.workspace = true
+windows-sys.workspace = true

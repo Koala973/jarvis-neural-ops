@@ -1,0 +1,224 @@
+# %VAR% 展开为当前 Windows 用户的环境变量。* 和 ? 只在单个路径组件内匹配。
+# 目录匹配包含其子文件，永久模式保留匹配的目录本身。
+# min_age_secs 按文件最后修改时间计算，省略或设为 0 时关闭年龄过滤。
+
+[[rules]]
+id = "win_user_temp"
+name = "用户临时文件"
+group = "system"
+description = "清理至少 60 秒内未修改的用户临时文件。"
+risk = "safe"
+default_selected = true
+min_age_secs = 60
+paths = [
+    '%TEMP%',
+]
+
+[[rules]]
+id = "win_system_temp"
+name = "系统临时文件"
+group = "system"
+description = "清理 Windows 临时目录中至少 60 秒内未修改的文件。"
+risk = "safe"
+default_selected = true
+min_age_secs = 60
+paths = [
+    '%WINDIR%\Temp',
+]
+
+[[rules]]
+id = "win_thumb_cache"
+name = "资源管理器图像缓存"
+group = "system"
+description = "清理可重新生成的缩略图和图标缓存数据库。"
+risk = "safe"
+default_selected = true
+min_age_secs = 0
+files_only = true
+paths = [
+    '%LOCALAPPDATA%\Microsoft\Windows\Explorer\thumbcache_*.db',
+    '%LOCALAPPDATA%\Microsoft\Windows\Explorer\iconcache_*.db',
+]
+
+[[rules]]
+id = "win_crash_dumps"
+name = "崩溃转储与错误报告"
+group = "system"
+description = "移除超过 30 天的旧应用转储与 Windows 错误报告（默认不勾选，避免误删近期蓝屏/崩溃取证证据）。"
+risk = "caution"
+default_selected = false
+min_age_secs = 2592000
+paths = [
+    '%LOCALAPPDATA%\CrashDumps',
+    '%PROGRAMDATA%\Microsoft\Windows\WER\ReportArchive',
+]
+
+[[rules]]
+id = "win_update_cache"
+name = "Windows 更新下载缓存"
+group = "system"
+description = "清理更新下载包，待安装的更新可能需要重新下载。"
+risk = "moderate"
+default_selected = false
+min_age_secs = 60
+paths = [
+    '%WINDIR%\SoftwareDistribution\Download',
+]
+
+[[rules]]
+id = "win_prefetch"
+name = "Windows 预读缓存"
+group = "system"
+description = "清理预读数据，系统会重新生成。"
+risk = "moderate"
+default_selected = false
+min_age_secs = 0
+paths = [
+    '%WINDIR%\Prefetch',
+]
+
+[[rules]]
+id = "gpu_dx_shader"
+name = "DirectX 着色器缓存"
+group = "graphics"
+description = "清理 DirectX 可重新生成的着色器缓存。"
+risk = "safe"
+default_selected = true
+min_age_secs = 60
+paths = [
+    '%LOCALAPPDATA%\D3DSCache',
+]
+
+[[rules]]
+id = "gpu_nvidia_cache"
+name = "NVIDIA 着色器缓存"
+group = "graphics"
+description = "清理 NVIDIA 的 DirectX 和 OpenGL 着色器缓存。"
+risk = "safe"
+default_selected = true
+min_age_secs = 60
+paths = [
+    '%LOCALAPPDATA%\NVIDIA\DXCache',
+    '%LOCALAPPDATA%\NVIDIA\GLCache',
+]
+
+[[rules]]
+id = "gpu_amd_cache"
+name = "AMD 着色器缓存"
+group = "graphics"
+description = "清理 AMD 的 DirectX 和 OpenGL 着色器缓存。"
+risk = "safe"
+default_selected = true
+min_age_secs = 60
+paths = [
+    '%LOCALAPPDATA%\AMD\DxCache',
+    '%LOCALAPPDATA%\AMD\GLCache',
+]
+
+[[rules]]
+id = "browser_edge_cache"
+name = "Microsoft Edge 缓存"
+group = "browser"
+description = "清理各浏览器个人资料下的网页资源与编译代码缓存。"
+risk = "safe"
+default_selected = true
+min_age_secs = 60
+paths = [
+    '%LOCALAPPDATA%\Microsoft\Edge\User Data\*\Cache\Cache_Data',
+    '%LOCALAPPDATA%\Microsoft\Edge\User Data\*\Code Cache',
+]
+
+[[rules]]
+id = "browser_chrome_cache"
+name = "Google Chrome 缓存"
+group = "browser"
+description = "清理各浏览器个人资料下的网页资源与编译代码缓存。"
+risk = "safe"
+default_selected = true
+min_age_secs = 60
+paths = [
+    '%LOCALAPPDATA%\Google\Chrome\User Data\*\Cache\Cache_Data',
+    '%LOCALAPPDATA%\Google\Chrome\User Data\*\Code Cache',
+]
+
+[[rules]]
+id = "dev_npm_cache"
+name = "npm 缓存"
+group = "dev"
+description = "清理 npm 缓存，离线安装可能受影响。"
+risk = "moderate"
+default_selected = false
+min_age_secs = 60
+paths = [
+    '%LOCALAPPDATA%\npm-cache',
+    '%APPDATA%\npm-cache',
+]
+
+[[rules]]
+id = "dev_pip_uv_cache"
+name = "pip 和 uv 缓存"
+group = "dev"
+description = "清理 Python 下载和构建缓存，离线安装可能受影响。"
+risk = "moderate"
+default_selected = false
+min_age_secs = 60
+paths = [
+    '%LOCALAPPDATA%\pip\Cache',
+    '%LOCALAPPDATA%\uv\cache',
+]
+
+[[rules]]
+id = "dev_cargo_cache"
+name = "Cargo 下载包缓存"
+group = "dev"
+description = "清理已下载的 crate 压缩包，离线构建可能受影响。"
+risk = "moderate"
+default_selected = false
+min_age_secs = 60
+paths = [
+    '%USERPROFILE%\.cargo\registry\cache',
+]
+
+[[rules]]
+id = "dev_vscode_cache"
+name = "VS Code 和 Cursor 缓存"
+group = "dev"
+description = "清理编辑器的渲染缓存、编译缓存和旧日志。"
+risk = "safe"
+default_selected = true
+min_age_secs = 60
+paths = [
+    '%APPDATA%\Code\Cache',
+    '%APPDATA%\Code\CachedData',
+    '%APPDATA%\Code\logs',
+    '%APPDATA%\Cursor\Cache',
+    '%APPDATA%\Cursor\CachedData',
+    '%APPDATA%\Cursor\logs',
+]
+
+[[rules]]
+id = "app_wechat_temp"
+name = "微信和企业微信日志与升级缓存"
+group = "apps"
+description = "仅清理明确的日志及升级目录，保留聊天与文件数据。"
+risk = "caution"
+default_selected = false
+min_age_secs = 60
+paths = [
+    '%APPDATA%\Tencent\WeChat\log',
+    '%APPDATA%\Tencent\WeChat\Update',
+    '%APPDATA%\Tencent\WXWork\Log',
+    '%APPDATA%\Tencent\WXWork\Update',
+]
+
+[[rules]]
+id = "app_jianying_cache"
+name = "剪映专业版缓存"
+group = "apps"
+description = "清理代理与渲染缓存，继续编辑时可能需要重新生成。"
+risk = "caution"
+default_selected = false
+min_age_secs = 60
+paths = [
+    '%LOCALAPPDATA%\JianyingPro\User Data\Cache',
+]

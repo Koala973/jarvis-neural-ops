@@ -1,0 +1,154 @@
+.deep-cleaner {
+  font-size: 13px;
+  color: var(--jv-ink);
+}
+
+.deep-cleaner .jv-tabs,
+.deep-cleaner .jv-card-head {
+  flex-wrap: wrap;
+}
+
+.deep-cleaner .jv-summary-strip {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+
+.deep-clean-actions {
+  margin-top: 12px;
+  border-top: 1px solid var(--jv-line);
+  padding-top: 12px;
+}
+
+.deep-clean-actions .jv-mode-group { flex-wrap: wrap; }
+.deep-clean-actions .jv-mode-btn.active.danger {
+  background: color-mix(in srgb, var(--jv-red) 12%, var(--jv-surface-hi));
+  font-weight: 700;
+}
+
+.deep-empty summary { cursor: pointer; color: var(--jv-ink-2); }
+.deep-empty label { margin-top: 8px; }
+.deep-toast-close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  cursor: pointer;
+  width: 24px;
+  height: 24px;
+}
+.deep-toast-close:hover { background: var(--jv-surface-muted); }
+
+.deep-registry:not([hidden]) {
+  display: contents;
+}
+
+.deep-cleaner .jv-tab,
+.deep-row,
+.deep-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.deep-row {
+  flex-wrap: wrap;
+}
+
+.deep-end {
+  justify-content: flex-end;
+}
+
+.deep-grow {
+  flex: 1 1 210px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.deep-disk {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px;
+}
+
+.deep-disk > div {
+  border-left: 2px solid var(--jv-line-strong);
+  padding-left: 11px;
+  font-size: 12px;
+}
+
+.deep-disk .jv-stat-val {
+  display: block;
+  margin: 4px 0;
+  font: 600 19px/1.25 var(--jv-mono);
+}
+
+.deep-muted, .deep-error, .deep-warn, .deep-safe, .deep-path {
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.deep-muted { color: var(--jv-ink-2); }
+.deep-error { color: var(--jv-red-ink); }
+.deep-warn { color: var(--jv-amber-ink); }
+.deep-safe { color: var(--jv-safe-ink); }
+
+.deep-path {
+  display: block;
+  font-family: var(--jv-mono);
+  margin-block: 2px;
+}
+
+.deep-stack, .deep-note {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  line-height: 1.6;
+}
+
+.deep-note {
+  margin-top: 8px;
+  padding: 12px 14px;
+  background: var(--jv-surface-muted);
+  border-left: 2px solid var(--jv-line-strong);
+  overflow-wrap: anywhere;
+  gap: 6px;
+}
+
+.deep-item, .deep-app {
+  border-top: 1px solid var(--jv-line);
+  padding: 12px 4px;
+}
+
+.deep-item {
+  align-items: flex-start;
+  margin-top: 7px;
+  cursor: pointer;
+}
+
+.deep-item input {
+  margin: 3px 3px 0 0;
+  accent-color: var(--jv-red);
+}
+
+.deep-item:hover, .deep-app:hover {
+  background: var(--jv-surface-muted);
+}
+
+.deep-item:has(input:checked) {
+  background: var(--jv-surface-muted);
+  box-shadow: inset 2px 0 var(--jv-red-ink);
+  padding-left: 10px;
+}
+
+.deep-dialog.jv-modal {
+  color: var(--jv-ink);
+  border: none;
+  margin: auto;
+  max-width: calc(100vw - 32px);
+  overflow-wrap: anywhere;
+}
+
+.deep-dialog::backdrop {
+  background: color-mix(in srgb, var(--jv-bg-vig) 70%, transparent);
+  backdrop-filter: blur(5px);
+}

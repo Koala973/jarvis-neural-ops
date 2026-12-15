@@ -1,0 +1,13 @@
+[package]
+name = "jarvis-launcher"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "Jarvis"
+path = "src/main.rs"
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }

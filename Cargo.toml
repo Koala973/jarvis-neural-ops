@@ -1,0 +1,64 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/jarvis-protocol",
+    "crates/jarvis-platform-win",
+    "crates/jarvis-ledger",
+    "crates/jarvis-cleaner",
+    "crates/jarvis-audit",
+    "crates/jarvis-tuner",
+    "crates/jarvis-ai",
+    "crates/jarvis-voice",
+    "crates/jarvis-hw-sched",
+    "crates/jarvis-gamer",
+    "crates/jarvis-crash",
+    "crates/jarvis-computer-use",
+    "crates/jarvis-gateway",
+    "crates/jarvis-daemon",
+    "crates/jarvis-ui",
+    "crates/jarvis-launcher",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+rayon = "1.10"
+sysinfo = "0.33"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Environment",
+    "Win32_System_EventLog",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+jarvis-protocol = { path = "crates/jarvis-protocol" }
+jarvis-platform-win = { path = "crates/jarvis-platform-win" }
+jarvis-ledger = { path = "crates/jarvis-ledger" }
+jarvis-cleaner = { path = "crates/jarvis-cleaner" }
+jarvis-audit = { path = "crates/jarvis-audit" }
+jarvis-tuner = { path = "crates/jarvis-tuner" }
+jarvis-ai = { path = "crates/jarvis-ai" }
+jarvis-voice = { path = "crates/jarvis-voice" }
+jarvis-hw-sched = { path = "crates/jarvis-hw-sched" }
+jarvis-gamer = { path = "crates/jarvis-gamer" }
+jarvis-crash = { path = "crates/jarvis-crash" }
+jarvis-computer-use = { path = "crates/jarvis-computer-use" }

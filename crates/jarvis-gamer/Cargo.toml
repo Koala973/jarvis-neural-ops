@@ -1,0 +1,18 @@
+[package]
+name = "jarvis-gamer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+jarvis-hw-sched.workspace = true
+jarvis-ledger.workspace = true
+jarvis-protocol.workspace = true
+jarvis-tuner.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

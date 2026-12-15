@@ -1,0 +1,187 @@
+/* JARVIS // NEURAL OPS — Leica Optical Darkroom Design Tokens
+ * Two calibrated optical grades: obsidian (极夜纯黑 #000000) / paper (灰纸白 #eaeef2)
+ */
+
+:root {
+  --jv-red: #e04a3a;
+  --jv-crimson: #c0392b;
+  --jv-amber: #d96520;
+  --jv-safe: #3fa374;
+  --jv-steel: #54575c;
+  --jv-switch-active: #0d9488;
+  --jv-switch-track: #2b323d;
+
+  /* Status ink: text-safe variants of the signal colors (darkened on Paper). */
+  --jv-safe-ink: #4cba86;
+  --jv-amber-ink: #e8823f;
+  --jv-red-ink: #ee6a5b;
+
+  --jv-display: "Bahnschrift", "Segoe UI Variable Display", "DIN Condensed", "HarmonyOS Sans SC", "Microsoft YaHei UI", sans-serif;
+  --jv-sans: "HarmonyOS Sans SC", "Segoe UI Variable Text", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  --jv-mono: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
+
+  --jv-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --jv-ch: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  --jv-ch-s: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+  --jv-ch-tr: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
+  --jv-ch-lg: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+
+  /* Default: Obsidian (极夜纯黑 — true OLED pitch-black with ice-cold metallic hairlines) */
+  --jv-bg: #000000;
+  --jv-bg-vig: #000000;
+  --jv-bg-glow: radial-gradient(ellipse 58% 62% at 54% 46%, #05070a 0%, #020304 38%, #000000 76%, #000000 100%);
+  --jv-dot: rgba(212, 228, 248, 0.075);
+  --jv-sidebar: rgba(3, 4, 6, 0.96);
+  --jv-surface: rgba(7, 9, 13, 0.80);
+  --jv-surface-solid: #06070a;
+  --jv-surface-hi: rgba(13, 16, 22, 0.96);
+  --jv-surface-muted: rgba(215, 230, 248, 0.04);
+
+  --jv-ink: #f1f5fa;
+  --jv-ink-2: #adb8c8;
+  --jv-ink-3: #808d9f;
+  --jv-ink-4: #5a6575;
+
+  --jv-line: rgba(212, 228, 248, 0.115);
+  --jv-line-2: rgba(212, 228, 248, 0.06);
+  --jv-line-strong: rgba(224, 238, 255, 0.28);
+  --jv-tick: rgba(218, 232, 250, 0.40);
+  --jv-diag: rgba(212, 228, 248, 0.18);
+
+  --jv-btn-primary-bg: #f1f5fa;
+  --jv-btn-primary-fg: #000000;
+  --jv-btn-primary-hover: #e04a3a;
+  --jv-btn-primary-hover-fg: #ffffff;
+
+  --jv-dialog-bg: rgba(5, 6, 9, 0.88);
+  --jv-dialog-bg-focus: rgba(9, 11, 16, 0.97);
+  --jv-dialog-border: rgba(212, 228, 248, 0.15);
+  --jv-dialog-border-focus: rgba(224, 74, 58, 0.68);
+  --jv-dialog-shadow: 0 22px 54px rgba(0, 0, 0, 0.88);
+  --jv-dialog-reply-bg: rgba(5, 7, 10, 0.94);
+  --jv-dialog-chip-bg: rgba(10, 12, 17, 0.82);
+  --jv-dialog-chip-hover: rgba(18, 22, 30, 0.96);
+  --jv-bubble-bg: rgba(7, 9, 13, 0.92);
+  --jv-bubble-border: rgba(212, 228, 248, 0.20);
+
+  --jv-shadow-card: inset 0 0 0 1px var(--jv-line);
+  color-scheme: dark;
+}
+
+:root[data-theme="paper"] {
+  --jv-bg: #eaeef2;
+  --jv-bg-vig: #c2ccd6;
+  --jv-bg-glow: radial-gradient(ellipse 64% 70% at 55% 44%, #f7f9fb 0%, #f1f4f7 28%, #e6ebf0 60%, #d4dce4 84%, #c2ccd6 100%);
+  --jv-dot: rgba(64, 74, 86, 0.25);
+  --jv-sidebar: rgba(228, 232, 237, 0.94);
+  --jv-surface: rgba(255, 255, 255, 0.86);
+  --jv-surface-solid: #ffffff;
+  --jv-surface-hi: rgba(255, 255, 255, 0.96);
+  --jv-surface-muted: rgba(18, 22, 28, 0.055);
+
+  --jv-ink: #141619;
+  --jv-ink-2: #34383f;
+  --jv-ink-3: #485463;
+  --jv-ink-4: #586473;
+  --jv-switch-active: #08796f;
+  --jv-switch-track: #697789;
+
+  --jv-line: rgba(18, 22, 28, 0.135);
+  --jv-line-2: rgba(18, 22, 28, 0.085);
+  --jv-line-strong: rgba(18, 22, 28, 0.28);
+  --jv-tick: rgba(18, 22, 28, 0.5);
+  --jv-diag: rgba(18, 22, 28, 0.22);
+
+  --jv-btn-primary-bg: #141619;
+  --jv-btn-primary-fg: #ffffff;
+  --jv-btn-primary-hover: #c0392b;
+  --jv-btn-primary-hover-fg: #ffffff;
+
+  --jv-safe-ink: #23784f;
+  --jv-amber-ink: #a84a0c;
+  --jv-red-ink: #b42f22;
+
+  --jv-dialog-bg: rgba(255, 255, 255, 0.90);
+  --jv-dialog-bg-focus: rgba(255, 255, 255, 0.98);
+  --jv-dialog-border: rgba(18, 22, 28, 0.18);
+  --jv-dialog-border-focus: rgba(192, 57, 43, 0.62);
+  --jv-dialog-shadow: 0 14px 36px rgba(20, 28, 38, 0.14);
+  --jv-dialog-reply-bg: rgba(252, 253, 255, 0.95);
+  --jv-dialog-chip-bg: rgba(255, 255, 255, 0.82);
+  --jv-dialog-chip-hover: rgba(255, 255, 255, 0.98);
+  --jv-bubble-bg: rgba(255, 255, 255, 0.93);
+  --jv-bubble-border: rgba(18, 22, 28, 0.20);
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  background-color: var(--jv-bg);
+  background-image:
+    radial-gradient(circle, var(--jv-dot) 0.9px, transparent 1.3px),
+    var(--jv-bg-glow);
+  background-size: 46px 46px, 100% 100%;
+  background-position: 23px 17px, 0 0;
+  background-attachment: fixed;
+  color: var(--jv-ink);
+  font-family: var(--jv-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+:root[data-particles="off"] body {
+  background-image: none;
+  background-color: var(--jv-bg);
+}
+
+::selection {
+  background: rgba(224, 74, 58, 0.2);
+  color: var(--jv-ink);
+}
+
+:focus-visible {
+  outline: 1px solid var(--jv-red);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--jv-line);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--jv-line-strong);
+}
+
+:root[data-reduced-motion="true"] *,
+:root[data-reduced-motion="true"] *::before,
+:root[data-reduced-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}

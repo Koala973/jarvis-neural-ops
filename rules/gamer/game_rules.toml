@@ -1,0 +1,44 @@
+# 按进程名匹配，忽略大小写和 .exe 后缀。反作弊还匹配名称前缀。
+# 保存后下次轮询生效。内嵌和系统保护始终保留。
+anticheat = [
+    "SGuard64.exe", "SGuardSvc64.exe", "AntiCheatExpert", "ACE-Guard",
+    "EasyAntiCheat.exe", "EasyAntiCheat_EOS.exe", "BEService.exe", "BEDaisy",
+    "vgc.exe", "vgtray.exe", "FACEITClient.exe", "GameMon.des", "nProtect",
+    "HoYoKProtect", "BattlEye", "SGuard", "Vanguard", "ACE-Service", "ACE-Base",
+]
+peripheral = [
+    "lghub_agent.exe", "lghub.exe", "RazerAppEngine.exe", "RazerCentralService.exe",
+    "SteelSeriesGG.exe", "iCUE.exe", "voicemeeter.exe", "nvcontainer.exe",
+]
+platform = [
+    "steam.exe", "steamwebhelper.exe", "EpicGamesLauncher.exe", "wegame.exe",
+    "tgp_daemon.exe", "Battle.net.exe", "Battle.net Helper.exe", "BlizzardError.exe",
+    "RiotClientServices.exe", "RiotClientUx.exe", "RiotClientUxRender.exe",
+    "LeagueClient.exe", "LeagueClientUx.exe", "LeagueClientUxRender.exe",
+    "EADesktop.exe", "EABackgroundService.exe", "EALauncher.exe", "EALink.exe",
+    "UbisoftConnect.exe", "UbisoftGameLauncher.exe", "upc.exe", "UplayWebCore.exe",
+    "uu.exe", "uu_ball.exe", "uu_launcher.exe", "xunyou.exe", "leigod.exe",
+    "leigod_launcher.exe", "leishensdk.exe", "qiyou.exe", "biubiu.exe", "bbservice.exe",
+    "dolphinq.exe", "guguai.exe", "steam++.exe", "clash.exe", "mihomo.exe",
+    "sing-box.exe", "v2ray.exe", "xray.exe", "wireguard.exe", "tailscale.exe",
+]
+voice = [
+    "KOOK.exe", "KaiHeiLa.exe", "YY.exe", "oopz.exe", "Discord.exe", "DiscordPTB.exe",
+    "DiscordCanary.exe", "ts3client_win64.exe", "TeamSpeak.exe", "mumble.exe",
+]
+streaming = [
+    "obs64.exe", "obs32.exe", "obs-ffmpeg-mux.exe", "livehime.exe", "HuyaPresenter.exe",
+    "DYTool.exe", "kwaiLive.exe", "Streamlabs Desktop.exe", "PRISMLiveStudio.exe",
+]
+overlay = [
+    "RTSS.exe", "MSIAfterburner.exe", "NVIDIA Share.exe", "NVIDIA Overlay.exe",
+    "nvsphelper64.exe", "GameBar.exe", "Overwolf.exe", "gameoverlayui.exe", "gameoverlayui64.exe",
+]
+security = [
+    "HipsDaemon.exe", "HipsTray.exe", "MsMpEng.exe", "SecurityHealthService.exe",
+    "360tray.exe", "360Safe.exe", "ZhuDongFangYu.exe", "avp.exe", "ekrn.exe",
+]
+assistant = [
+    "Cindy.exe", "agy.exe", "Antigravity.exe", "orca.exe",
+    "codex.exe", "codex-windows-sandbox-service.exe", "claude.exe",
+]

@@ -1,0 +1,15 @@
+[package]
+name = "jarvis-crash"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+jarvis-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+chrono.workspace = true
+toml.workspace = true
+windows-sys.workspace = true

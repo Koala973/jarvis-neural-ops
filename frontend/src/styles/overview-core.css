@@ -1,0 +1,867 @@
+/* JARVIS // NEURAL OPS — Living 3D Core Presence, Unified Center Dialog & Overview Responsive */
+
+/* The readout and the dialog bound the free space for the WebGL camera. */
+.jv-core-readout {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--jv-ink-2);
+}
+
+.jv-core-readout-tag,
+.jv-core-readings {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+
+.jv-core-readout-tag {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--jv-ink);
+}
+
+.jv-core-readout-tag .hot {
+  color: var(--jv-red-ink);
+}
+
+.jv-core-readings {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.jv-core-readings span + span {
+  border-left: 1px solid var(--jv-line-strong);
+  padding-left: 10px;
+}
+
+.jv-core-readings b {
+  color: var(--jv-ink);
+  font: 600 12px var(--jv-mono);
+}
+
+.jv-gpu-line .jv-gpu-tag {
+  max-width: 48%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  letter-spacing: 0;
+}
+
+.jv-gpu-line:has(+ .jv-gpu-readings) .jv-gpu-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.jv-gpu-readings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 9px;
+  padding: 0 3px 9px;
+  border-bottom: 1px solid var(--jv-line);
+  color: var(--jv-ink-2);
+  font-size: 10.5px;
+}
+
+.jv-gpu-readings dd {
+  margin: 2px 0 0;
+  color: var(--jv-ink);
+  font: 600 11.5px/1.4 var(--jv-mono);
+}
+
+.jv-gpu-readings .warm { color: var(--jv-amber-ink); }
+.jv-gpu-readings .hot { color: var(--jv-red-ink); }
+
+.jv-vram-track {
+  display: block;
+  height: 2px;
+  margin-top: 4px;
+  background: var(--jv-line);
+}
+
+.jv-vram-track > span {
+  display: block;
+  height: 100%;
+  background: var(--jv-ink-2);
+}
+
+.jv-overview-core-bg:has(.jv-static-reticle) {
+  container-type: size;
+}
+
+.jv-static-reticle .jv-reticle-svg {
+  min-height: 0;
+  width: min(100%, 290px);
+}
+
+@container (height < 300px) {
+  .jv-static-reticle {
+    padding: 0;
+    gap: 0;
+  }
+
+  .jv-reticle-hint,
+  .jv-reticle-meta .jv-mono-chip,
+  .jv-static-reticle .jv-reticle-svg {
+    display: none;
+  }
+}
+
+/* ── Center Column Bottom Anchor ──────────────────────────────────────────── */
+.jv-core-dialog-anchor {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.jv-core-dialog {
+  width: min(536px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+/* ── 1. Living Core Micro-Bubble ──────────────────────────────────────────── */
+.jv-live-bubble {
+  padding: 9px 12px 10px;
+  background: var(--jv-bubble-bg);
+  border-radius: 0 8px 0 0;
+  corner-shape: bevel;
+  box-shadow:
+    inset 2px 0 0 var(--jv-red),
+    inset 0 0 0 1px var(--jv-bubble-border),
+    var(--jv-dialog-shadow);
+  backdrop-filter: blur(20px) saturate(1.15);
+  animation: jv-bubble-in 200ms var(--jv-ease);
+}
+
+.jv-live-bubble.mode-playful_burst,
+.jv-live-bubble.mode-rapid_poke {
+  box-shadow:
+    inset 2px 0 0 var(--jv-amber),
+    inset 0 0 0 1px var(--jv-bubble-border),
+    var(--jv-dialog-shadow);
+}
+
+.jv-live-bubble.mode-busy_tap {
+  box-shadow:
+    inset 2px 0 0 var(--jv-safe),
+    inset 0 0 0 1px var(--jv-bubble-border),
+    var(--jv-dialog-shadow);
+}
+
+@keyframes jv-bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.jv-live-bubble-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.jv-live-bubble-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--jv-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: var(--jv-ink-3);
+}
+
+.jv-live-bubble-close {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--jv-ink-3);
+  cursor: pointer;
+}
+
+.jv-live-bubble-close:hover {
+  color: var(--jv-ink);
+  background: var(--jv-surface-muted);
+}
+
+.jv-live-bubble-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.jv-live-bubble-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--jv-ink);
+  user-select: text;
+}
+
+.jv-live-bubble-act {
+  flex: none;
+  padding: 4px 10px;
+  border: 0;
+  background: var(--jv-surface-hi);
+  color: var(--jv-ink);
+  font-family: var(--jv-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  cursor: pointer;
+  border-radius: 0 6px;
+  corner-shape: bevel;
+  box-shadow: inset 0 0 0 1px var(--jv-line-strong), inset 0 -1.5px 0 var(--jv-red);
+  transition: background 140ms var(--jv-ease), color 140ms var(--jv-ease);
+}
+
+.jv-live-bubble-act:hover {
+  background: var(--jv-red);
+  color: #ffffff;
+}
+
+/* ── 2. Inline Reply & Compact Approval Panel ─────────────────────────────── */
+.jv-core-reply {
+  display: flex;
+  flex-direction: column;
+  max-height: min(230px, 29vh);
+  background: var(--jv-dialog-reply-bg);
+  border-radius: 0 8px 0 0;
+  corner-shape: bevel;
+  box-shadow:
+    inset 0 0 0 1px var(--jv-dialog-border),
+    inset 0 2px 0 var(--jv-red),
+    var(--jv-dialog-shadow);
+  backdrop-filter: blur(22px) saturate(1.15);
+  overflow: hidden;
+  animation: jv-bubble-in 180ms var(--jv-ease);
+}
+
+.jv-core-reply-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px 7px 12px;
+  border-bottom: 1px solid var(--jv-line-2);
+  flex: none;
+}
+
+.jv-core-reply-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.jv-core-reply-kicker {
+  font-family: var(--jv-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--jv-ink-2);
+  white-space: nowrap;
+}
+
+.jv-core-reply-note {
+  font-size: 10.5px;
+  color: var(--jv-ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jv-core-reply-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.jv-core-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border: 0;
+  background: transparent;
+  color: var(--jv-ink-3);
+  font-family: var(--jv-sans);
+  font-size: 11px;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--jv-line-2);
+  transition: color 130ms var(--jv-ease), background 130ms var(--jv-ease), box-shadow 130ms var(--jv-ease);
+}
+
+.jv-core-mini-btn:hover,
+.jv-core-mini-btn.active {
+  color: var(--jv-ink);
+  background: var(--jv-surface-muted);
+  box-shadow: inset 0 0 0 1px var(--jv-line-strong);
+}
+
+.jv-core-reply-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 11px;
+  font-size: 12.5px;
+  line-height: 1.58;
+  color: var(--jv-ink);
+  user-select: text;
+}
+
+.jv-core-reply-thinking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--jv-ink-2);
+  font-size: 12px;
+  padding: 6px 0;
+}
+
+.jv-core-reply-empty {
+  color: var(--jv-ink-3);
+  font-size: 12px;
+  padding: 4px 0;
+}
+
+.jv-core-reply-approvals {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.jv-core-reply .jv-approval {
+  padding: 9px 10px;
+}
+
+/* ── 3. Darkroom Chamfered Composer ───────────────────────────────────────── */
+.jv-core-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 9px 8px 9px;
+  background: var(--jv-dialog-bg);
+  border-radius: 0 10px;
+  corner-shape: bevel;
+  box-shadow:
+    inset 0 0 0 1px var(--jv-dialog-border),
+    inset 0 -1.5px 0 var(--jv-line-strong),
+    var(--jv-dialog-shadow);
+  backdrop-filter: blur(22px) saturate(1.15);
+  transition: background 150ms var(--jv-ease), box-shadow 150ms var(--jv-ease);
+}
+
+.jv-core-composer:focus-within {
+  background: var(--jv-dialog-bg-focus);
+  box-shadow:
+    inset 0 0 0 1px var(--jv-dialog-border-focus),
+    inset 0 -2px 0 var(--jv-red),
+    var(--jv-dialog-shadow);
+}
+
+.jv-core-composer.is-recording {
+  box-shadow:
+    inset 0 0 0 1px rgba(63, 163, 116, 0.58),
+    inset 0 -2px 0 var(--jv-safe),
+    var(--jv-dialog-shadow);
+}
+
+.jv-composer-voice,
+.jv-composer-icon-btn,
+.jv-composer-send {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  transition: background 140ms var(--jv-ease), color 140ms var(--jv-ease), box-shadow 140ms var(--jv-ease);
+}
+
+.jv-composer-voice,
+.jv-composer-icon-btn {
+  background: var(--jv-surface-muted);
+  color: var(--jv-ink-2);
+  box-shadow: inset 0 0 0 1px var(--jv-line);
+}
+
+.jv-composer-voice:hover:not(:disabled),
+.jv-composer-icon-btn:hover:not(:disabled) {
+  color: var(--jv-ink);
+  background: var(--jv-surface-hi);
+  box-shadow: inset 0 0 0 1px var(--jv-line-strong);
+}
+
+.jv-composer-voice.recording {
+  background: var(--jv-safe);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(63, 163, 116, 0.45);
+}
+
+.jv-composer-icon-btn.has-pending {
+  color: var(--jv-red-ink);
+  box-shadow: inset 0 0 0 1px rgba(224, 74, 58, 0.48);
+}
+
+.jv-composer-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  display: grid;
+  place-items: center;
+  background: var(--jv-red);
+  color: #ffffff;
+  font-family: var(--jv-mono);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.jv-composer-send {
+  background: var(--jv-btn-primary-bg);
+  color: var(--jv-btn-primary-fg);
+  border-radius: 0 6px;
+  corner-shape: bevel;
+  box-shadow: inset 0 -2px 0 var(--jv-red);
+}
+
+.jv-composer-send:hover:not(:disabled) {
+  background: var(--jv-btn-primary-hover);
+  color: var(--jv-btn-primary-hover-fg);
+}
+
+.jv-composer-send:disabled,
+.jv-composer-voice:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.jv-composer-input-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+}
+
+.jv-composer-textarea {
+  width: 100%;
+  min-height: 24px;
+  max-height: 88px;
+  padding: 4px 2px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--jv-ink);
+  font-family: var(--jv-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  user-select: text;
+}
+
+.jv-composer-textarea::placeholder {
+  color: var(--jv-ink-3);
+}
+
+.jv-composer-voice-live {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--jv-ink);
+}
+
+.jv-voice-pulse-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: var(--jv-safe);
+  transform: rotate(45deg);
+  box-shadow: 0 0 8px rgba(63, 163, 116, 0.85);
+}
+
+.jv-composer-interim {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--jv-ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jv-composer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+/* ── 4. Dynamic Tactical Intent Chips ─────────────────────────────────────── */
+.jv-intent-chips {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.jv-intent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 0;
+  background: var(--jv-dialog-chip-bg);
+  color: var(--jv-ink-2);
+  font-family: var(--jv-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: 0 6px;
+  corner-shape: bevel;
+  box-shadow: inset 0 0 0 1px var(--jv-line);
+  backdrop-filter: blur(14px);
+  transition: background 140ms var(--jv-ease), color 140ms var(--jv-ease), box-shadow 140ms var(--jv-ease);
+}
+
+.jv-intent-chip:hover {
+  background: var(--jv-dialog-chip-hover);
+  color: var(--jv-ink);
+  box-shadow: inset 0 0 0 1px var(--jv-line-strong), inset 0 -1.5px 0 var(--jv-red);
+}
+
+@container (max-width: 490px) {
+  .jv-intent-chip {
+    padding-inline: 6px;
+    font-size: 11px;
+  }
+}
+
+@container (max-width: 435px) {
+  .jv-intent-chip svg { display: none; }
+}
+
+.jv-intent-chip.hot {
+  color: var(--jv-amber-ink);
+  box-shadow: inset 0 0 0 1px rgba(217, 101, 32, 0.42);
+}
+
+.jv-intent-chip.active {
+  color: var(--jv-ink);
+  background: var(--jv-surface-hi);
+  box-shadow: inset 0 0 0 1px rgba(224, 74, 58, 0.5), inset 0 -1.5px 0 var(--jv-red);
+}
+
+/* Wide desktop (> 1120px): keep explicit 3-column grid placement while compact-deck dissolves */
+.jv-compact-deck-bar {
+  display: none;
+}
+
+.jv-compact-deck {
+  display: contents;
+}
+
+@media (min-width: 1121px) {
+  .jv-flank-left {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .jv-center-col {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .jv-flank-right {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  /* Ambient Depth-of-Field Side Wings: softly recessed at rest so the central particle
+   * Jarvis core dominates; hovering any card crisply sharpens and elevates it. */
+  .jv-overview-grid .jv-flank {
+    padding: 4px 6px;
+    perspective: 1100px;
+  }
+
+  .jv-overview-grid .jv-flank .jv-card {
+    position: relative;
+    opacity: 0.44;
+    filter: blur(0.65px) saturate(0.80);
+    transform: scale(0.975);
+    backdrop-filter: blur(14px);
+    transition:
+      opacity 220ms var(--jv-ease),
+      filter 220ms var(--jv-ease),
+      transform 260ms var(--jv-ease),
+      background 220ms var(--jv-ease),
+      box-shadow 220ms var(--jv-ease);
+  }
+
+  :root[data-theme="paper"] .jv-overview-grid .jv-flank .jv-card {
+    opacity: 0.56;
+    filter: blur(0.45px) saturate(0.88);
+  }
+
+  .jv-overview-grid:has(.jv-flank .jv-card:hover) .jv-flank .jv-card:not(:hover),
+  .jv-overview-grid:has(.jv-flank .jv-card:focus-within) .jv-flank .jv-card:not(:focus-within),
+  .jv-overview-grid:has(.jv-flank .jv-card.jv-focus-preview) .jv-flank .jv-card:not(.jv-focus-preview) {
+    opacity: 0.24;
+    filter: blur(1.25px) saturate(0.66);
+    transform: scale(0.96);
+  }
+
+  :root[data-theme="paper"] .jv-overview-grid:has(.jv-flank .jv-card:hover) .jv-flank .jv-card:not(:hover),
+  :root[data-theme="paper"] .jv-overview-grid:has(.jv-flank .jv-card:focus-within) .jv-flank .jv-card:not(:focus-within),
+  :root[data-theme="paper"] .jv-overview-grid:has(.jv-flank .jv-card.jv-focus-preview) .jv-flank .jv-card:not(.jv-focus-preview) {
+    opacity: 0.34;
+    filter: blur(0.9px) saturate(0.76);
+  }
+
+  .jv-overview-grid .jv-flank .jv-card:hover,
+  .jv-overview-grid .jv-flank .jv-card:focus-within,
+  .jv-overview-grid .jv-flank .jv-card.jv-focus-preview {
+    opacity: 1;
+    filter: none;
+    transform: translateY(-2px) scale(1.018);
+    background: var(--jv-surface-hi);
+    box-shadow:
+      inset 0 0 0 1px var(--jv-line-strong),
+      inset 2px 0 0 var(--jv-red),
+      0 18px 40px rgba(0, 0, 0, 0.72);
+    z-index: 4;
+  }
+
+  :root[data-theme="paper"] .jv-overview-grid .jv-flank .jv-card:hover,
+  :root[data-theme="paper"] .jv-overview-grid .jv-flank .jv-card:focus-within,
+  :root[data-theme="paper"] .jv-overview-grid .jv-flank .jv-card.jv-focus-preview {
+    box-shadow:
+      inset 0 0 0 1px var(--jv-line-strong),
+      inset 2px 0 0 var(--jv-red),
+      0 14px 30px rgba(18, 24, 34, 0.14);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .jv-overview-grid .jv-flank .jv-card {
+      filter: none;
+      transform: none;
+    }
+    .jv-overview-grid .jv-flank .jv-card:hover,
+    .jv-overview-grid .jv-flank .jv-card:focus-within {
+      transform: none;
+    }
+  }
+}
+
+/* ── Multi-Resolution & Minimum-Window Responsive Adaptation (<= 1120px) ─── */
+@media (max-width: 1120px) {
+  .jv-overview {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  /* Keep WebGL2 core canvas strictly aligned 1:1 with .jv-overview (never bleed behind rail) */
+  .jv-overview-core-bg {
+    position: absolute;
+    inset: 0;
+    pointer-events: auto;
+  }
+
+  .jv-overview-grid {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 10px 12px;
+    gap: 8px;
+    overflow: hidden;
+  }
+
+  /* Upper unobstructed Hero Core + Dialog stage (3D core auto-floats into open space above dialog) */
+  .jv-center-col {
+    order: 1;
+    flex: 1 1 56%;
+    min-height: 220px;
+    padding: 4px 0 2px;
+    justify-content: space-between;
+  }
+
+  .jv-overview-grid.deck-collapsed .jv-center-col {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  /* Sleek toggle bar separating Hero Core + Dialog from the lower telemetry deck */
+  .jv-compact-deck-bar {
+    order: 2;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 10px;
+    background: var(--jv-dialog-bg);
+    box-shadow: inset 0 0 0 1px var(--jv-line);
+    backdrop-filter: blur(14px);
+    pointer-events: auto;
+  }
+
+  .jv-compact-deck-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11px;
+    color: var(--jv-ink-2);
+    letter-spacing: 0.08em;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .jv-compact-deck-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border: 0;
+    background: var(--jv-surface-muted);
+    color: var(--jv-ink-2);
+    font-family: var(--jv-sans);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    box-shadow: inset 0 0 0 1px var(--jv-line);
+    transition: background 140ms var(--jv-ease), color 140ms var(--jv-ease);
+  }
+
+  .jv-compact-deck-toggle:hover {
+    background: var(--jv-surface-hi);
+    color: var(--jv-ink);
+  }
+
+  /* Single unified scrollable telemetry deck (zero split scrollbars, zero clipped cards) */
+  .jv-compact-deck {
+    order: 3;
+    flex: 0 1 42%;
+    max-height: 43%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0 2px 4px 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 266px), 1fr));
+    gap: 8px;
+    align-content: start;
+    pointer-events: auto;
+  }
+
+  .jv-flank {
+    display: contents;
+  }
+
+  .jv-overview-grid.deck-collapsed .jv-compact-deck {
+    display: none;
+  }
+
+  .jv-compact-deck .jv-card {
+    padding: 10px 11px;
+  }
+
+  .jv-core-dialog {
+    width: min(560px, 100%);
+  }
+}
+
+/* Minimum / Ultra-compact window support (<= 680px width or <= 680px height) */
+@media (max-width: 680px), (max-height: 680px) {
+  .jv-overview-grid {
+    padding-left: 8px;
+    padding-right: 8px;
+    gap: 6px;
+  }
+
+  .jv-center-col {
+    min-height: 185px;
+  }
+
+  .jv-compact-deck {
+    max-height: 36%;
+  }
+
+  .jv-core-composer {
+    padding: 4px 6px;
+    gap: 5px;
+  }
+
+  .jv-intent-chips {
+    gap: 4px;
+  }
+
+  .jv-intent-chip {
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+
+  .jv-live-bubble {
+    padding: 7px 10px;
+  }
+
+  .jv-live-bubble-text {
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 560px) {
+  .jv-compact-deck {
+    grid-template-columns: 1fr;
+    max-height: 35%;
+  }
+}
+
+/* Compact vertical comfort on 1380x880 and shorter desktop viewports */
+@media (max-height: 820px) and (min-width: 1121px) {
+  .jv-overview-grid {
+    gap: 12px;
+    padding-bottom: 12px;
+  }
+
+  .jv-flank {
+    gap: 9px;
+  }
+
+  .jv-flank .jv-card {
+    padding: 11px 13px;
+  }
+}

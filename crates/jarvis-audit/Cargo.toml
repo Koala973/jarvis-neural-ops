@@ -1,0 +1,16 @@
+[package]
+name = "jarvis-audit"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+jarvis-ledger.workspace = true
+jarvis-protocol.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Globalization", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }

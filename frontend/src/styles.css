@@ -1,0 +1,155 @@
+/* AI conversation controls and daemon elevation notice. */
+.jv-admin-warning {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  background: color-mix(in srgb, var(--jv-amber) 12%, var(--jv-surface-solid));
+  border-bottom: 1px solid var(--jv-amber);
+  color: var(--jv-ink);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.jv-admin-warning > svg,
+.jv-admin-warning > button {
+  flex: none;
+  color: var(--jv-amber-ink);
+}
+
+.jv-admin-warning span {
+  flex: 1;
+}
+
+.jv-admin-warning .jv-btn {
+  color: var(--jv-ink);
+  border: 1px solid var(--jv-amber);
+}
+
+.jv-ai-log {
+  user-select: text;
+}
+
+.jv-msg-bubble::selection {
+  background: var(--jv-red);
+  color: #fff;
+}
+
+.jv-msg-head {
+  flex-wrap: wrap;
+}
+
+.jv-msg-head .jv-msg-speak {
+  margin-left: 0;
+}
+
+.jv-msg-actions,
+.jv-selection-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  user-select: none;
+}
+
+.jv-msg-actions {
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.jv-msg-actions button,
+.jv-selection-tools button {
+  border: none;
+  padding: 4px 7px;
+  background: transparent;
+  font: 12px var(--jv-sans);
+  color: var(--jv-ink-2);
+  cursor: pointer;
+}
+
+.jv-msg-actions button:hover:not(:disabled),
+.jv-selection-tools button:hover {
+  color: var(--jv-ink);
+  background: var(--jv-line);
+}
+
+.jv-msg-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.jv-selection-tools {
+  position: fixed;
+  width: max-content;
+  white-space: nowrap;
+  z-index: 100;
+  transform: translateX(-50%);
+  padding: 4px;
+  background: var(--jv-surface-solid);
+  border: 1px solid var(--jv-line-strong);
+  border-bottom: 2px solid var(--jv-red);
+  box-shadow: var(--jv-dialog-shadow);
+}
+
+.jv-selection-tools button + button {
+  border-left: 1px solid var(--jv-line);
+}
+
+.jv-thought {
+  background: var(--jv-surface-muted);
+  box-shadow: inset 0 0 0 1px var(--jv-line);
+  color: var(--jv-ink-2);
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+.jv-thought summary {
+  padding: 6px 10px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.jv-thought summary:hover,
+.jv-thought[open] summary {
+  color: var(--jv-ink);
+}
+
+.jv-thought > div {
+  border-top: 1px solid var(--jv-line);
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.jv-msg-card.thinking {
+  width: min(92%, 920px);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--jv-ink-2);
+  font-size: 12px;
+}
+
+.jv-msg-who + .jv-live-status {
+  margin-left: auto;
+}
+
+.jv-live-status [role="timer"] {
+  color: var(--jv-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.jv-live-thought {
+  display: flex;
+  flex-direction: column;
+  max-height: 180px;
+}
+
+.jv-live-thought > strong {
+  padding: 6px 10px;
+  color: var(--jv-ink);
+  font-weight: 600;
+}
+
+.jv-live-thought > div {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
