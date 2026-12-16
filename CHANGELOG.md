@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.1.1](https://github.com/Koala973/jarvis-neural-ops/releases/tag/v0.1.1) · Native macOS experience & E2E verification
+
+- Replaced the temporary macOS CLI launcher and Chrome `--user-data-dir` spawn with a native AppKit `NSApplication` + `WKWebView` + Menu Bar (`NSStatusItem`) desktop shell inside `Jarvis.app`, eliminating Dock icon bouncing and duplicate browser pop-ups.
+- Hardened Unix domain socket `accept()` against transient/prematurely-closed `/api/health` probes so `jarvis-daemon` stays reliably online, and supervised daemon + bridge startup and `SIGTERM`/`⌘Q` teardown inside `Jarvis.app`.
+- Deduplicated macOS APFS system volumes (`/System/Volumes/*`), added Apple Silicon thermal sensor & GPU fallback handling, reported real Unix socket paths, and adapted frontend shortcuts (`⌘`), labels, Trash copy, `~` large-file scans and permission banners for macOS.
+- Added `scripts/verify-macos.sh` to CI and Release workflows so every macOS build is verified end-to-end on `macos-latest` before publishing.
+
 ## [v0.1.0](https://github.com/Koala973/jarvis-neural-ops/releases/tag/v0.1.0) · Initial release
 
 ### Desktop and diagnostics

@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#include <signal.h>
 
 static void jarvis_activate_app(void) {
     if (@available(macOS 14.0, *)) {
@@ -22,6 +23,8 @@ static void jarvis_activate_app(void) {
 @property (nonatomic, assign) BOOL retriedLoad;
 @property (nonatomic, assign) BOOL terminating;
 @property (nonatomic, assign) void (*onTerminate)(void);
+@property (nonatomic, strong) dispatch_source_t sigTermSource;
+@property (nonatomic, strong) dispatch_source_t sigIntSource;
 @end
 
 @implementation JarvisAppDelegate
@@ -177,8 +180,39 @@ static void jarvis_activate_app(void) {
     [NSApp terminate:nil];
 }
 
+- (void)installSignalHandlers {
+    signal(SIGTERM, SIG_IGN);
+    signal(SIGINT, SIG_IGN);
+
+    __weak typeof(self) weakSelf = self;
+    self.sigTermSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
+    if (self.sigTermSource) {
+        dispatch_source_set_event_handler(self.sigTermSource, ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (strongSelf) {
+                strongSelf.terminating = YES;
+            }
+            [NSApp terminate:nil];
+        });
+        dispatch_resume(self.sigTermSource);
+    }
+
+    self.sigIntSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGINT, 0, dispatch_get_main_queue());
+    if (self.sigIntSource) {
+        dispatch_source_set_event_handler(self.sigIntSource, ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (strongSelf) {
+                strongSelf.terminating = YES;
+            }
+            [NSApp terminate:nil];
+        });
+        dispatch_resume(self.sigIntSource);
+    }
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+    [self installSignalHandlers];
     [self buildMainMenu];
     [self setupStatusItem];
 

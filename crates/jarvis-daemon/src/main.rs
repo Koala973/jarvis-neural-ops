@@ -210,9 +210,14 @@ fn run_service(options: Options) -> AppResult<()> {
     };
 
     install_console_stop_handler()?;
+    let display_pipe = if cfg!(windows) {
+        pipe_name.to_owned()
+    } else {
+        normalize_pipe_name(pipe_name)?
+    };
     let state = Arc::new(Dispatcher::new(
         ConfigStore::data_dir()?,
-        pipe_name.into(),
+        display_pipe,
         false,
     )?);
     let listener = service::start(pipe_name, Arc::clone(&state))?;

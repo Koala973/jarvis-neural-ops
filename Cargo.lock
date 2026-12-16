@@ -172,7 +172,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jarvis-ai"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jarvis-protocol",
  "serde",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-audit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jarvis-ledger",
  "jarvis-protocol",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-cleaner"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jarvis-protocol",
  "rayon",
@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-computer-use"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-crash"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "jarvis-protocol",
@@ -232,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-daemon"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "jarvis-ai",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-gamer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jarvis-hw-sched",
  "jarvis-ledger",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-gateway"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-hw-sched"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jarvis-ledger",
  "jarvis-protocol",
@@ -296,14 +296,14 @@ dependencies = [
 
 [[package]]
 name = "jarvis-launcher"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows-sys",
 ]
 
 [[package]]
 name = "jarvis-ledger"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jarvis-protocol",
  "serde",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-platform-win"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jarvis-protocol",
  "sysinfo",
@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -332,7 +332,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-tuner"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jarvis-ledger",
  "jarvis-protocol",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jarvis-protocol",
  "serde",
@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "jarvis-voice"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jarvis-protocol",
  "serde",

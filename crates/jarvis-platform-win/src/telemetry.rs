@@ -74,7 +74,13 @@ impl TelemetryCollector {
         #[cfg(windows)]
         let nvml = NvmlSensor::new();
         #[cfg(not(windows))]
-        let gpu_name = gpu_name().unwrap_or_else(|| "系统未提供 GPU 型号".into());
+        let gpu_name = gpu_name().unwrap_or_else(|| {
+            if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                "Apple Silicon GPU".into()
+            } else {
+                "系统未提供 GPU 型号".into()
+            }
+        });
         #[cfg(windows)]
         let gpu_name = nvml
             .as_ref()

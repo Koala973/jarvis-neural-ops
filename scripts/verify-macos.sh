@@ -11,7 +11,7 @@ MACOS_DIR="$APP/Contents/MacOS"
 RES_DIR="$APP/Contents/Resources"
 PLIST="$APP/Contents/Info.plist"
 
-echo "==> [1/5] Verifying Jarvis.app bundle structure, plist, signature & frameworks"
+echo "==> [1/6] Verifying Jarvis.app bundle structure, plist, signature & frameworks"
 plutil -lint "$PLIST"
 [[ "$(plutil -extract NSPrincipalClass raw "$PLIST")" == "NSApplication" ]]
 [[ "$(plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw "$PLIST")" == "true" ]]
@@ -47,10 +47,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "==> [2/5] Running bundled jarvis-daemon --headless-test"
+echo "==> [2/6] Running bundled jarvis-daemon --headless-test"
 JARVIS_DATA_DIR="$WORK/headless-data" "$MACOS_DIR/jarvis-daemon" --headless-test
 
-echo "==> [3/5] Running bundled Jarvis --self-check (supervised daemon + bridge + Cocoa/WebKit check)"
+echo "==> [3/6] Running bundled Jarvis --self-check (supervised daemon + bridge + Cocoa/WebKit check)"
 SELF_OUT="$(JARVIS_DATA_DIR="$WORK/selfcheck-data" "$MACOS_DIR/Jarvis" --self-check)"
 echo "$SELF_OUT"
 python3 - "$SELF_OUT" <<'PY'
@@ -62,7 +62,7 @@ assert data["health"]["daemon_reachable"] is True, data
 assert data["health"]["platform"] == "macos", data
 PY
 
-echo "==> [4/5] Launching bundled jarvis-daemon + jarvis-ui and stress-testing /api/health + real RPCs"
+echo "==> [4/6] Launching bundled jarvis-daemon + jarvis-ui and stress-testing /api/health + real RPCs"
 LIVE_DATA="$WORK/live-data"
 mkdir -p "$LIVE_DATA"
 JARVIS_DATA_DIR="$LIVE_DATA" "$MACOS_DIR/jarvis-daemon" --no-tray --no-auto-ui >"$WORK/daemon.out" 2>"$WORK/daemon.err" &
@@ -155,6 +155,7 @@ status = rpc({"type": "get_status"})
 assert status["type"] == "status", status
 assert status["payload"]["platform"] == "macos", status
 assert status["payload"]["pid"] > 0, status
+assert status["payload"]["pipe_name"].endswith(".sock"), f"expected unix socket path, got {status['payload']['pipe_name']}"
 
 cfg = rpc({"type": "get_config"})
 assert cfg["type"] == "config", cfg
@@ -199,7 +200,7 @@ print(
 )
 PY
 
-echo "==> [5/5] Verifying jarvis-daemon exited cleanly after shutdown_daemon"
+echo "==> [5/6] Verifying jarvis-daemon exited cleanly after shutdown_daemon"
 for _ in $(seq 1 80); do
   if ! kill -0 "$DAEMON_PID" 2>/dev/null; then
     break
@@ -212,5 +213,47 @@ if kill -0 "$DAEMON_PID" 2>/dev/null; then
 fi
 wait "$DAEMON_PID" || true
 DAEMON_PID=""
+
+echo "==> [6/6] Launching full native Jarvis.app binary and verifying clean SIGTERM teardown"
+GUI_DATA="$WORK/gui-data"
+mkdir -p "$GUI_DATA"
+JARVIS_DATA_DIR="$GUI_DATA" "$MACOS_DIR/Jarvis" >"$WORK/gui.out" 2>"$WORK/gui.err" &
+GUI_PID=$!
+
+for _ in $(seq 1 150); do
+  if [[ -s "$GUI_DATA/ipc.token" ]] && [[ -S "$GUI_DATA/jarvis-daemon-v1.sock" ]]; then
+    break
+  fi
+  if ! kill -0 "$GUI_PID" 2>/dev/null; then
+    echo "Native Jarvis process exited prematurely:" >&2
+    cat "$WORK/gui.err" >&2 || true
+    exit 1
+  fi
+  sleep 0.05
+done
+[[ -s "$GUI_DATA/ipc.token" ]] || { echo "Native Jarvis did not bring jarvis-daemon online" >&2; exit 1; }
+sleep 1.5
+if ! kill -0 "$GUI_PID" 2>/dev/null; then
+  echo "Native Jarvis crashed after launch:" >&2
+  cat "$WORK/gui.err" >&2 || true
+  exit 1
+fi
+kill -TERM "$GUI_PID"
+for _ in $(seq 1 120); do
+  if ! kill -0 "$GUI_PID" 2>/dev/null; then
+    break
+  fi
+  sleep 0.05
+done
+if kill -0 "$GUI_PID" 2>/dev/null; then
+  echo "ERROR: Native Jarvis did not terminate cleanly on SIGTERM" >&2
+  kill -9 "$GUI_PID" 2>/dev/null || true
+  exit 1
+fi
+wait "$GUI_PID" || true
+if [[ -S "$GUI_DATA/jarvis-daemon-v1.sock" ]]; then
+  echo "ERROR: Stale daemon socket remained after native Jarvis exited" >&2
+  exit 1
+fi
 
 echo "ALL MACOS VERIFICATION CHECKS PASSED!"
