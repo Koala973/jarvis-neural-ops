@@ -83,9 +83,25 @@ impl PipeServer {
     pub fn accept(&self, stop: impl Fn() -> bool) -> Result<Option<PipeConnection>, PlatformError> {
         while !stop() {
             match self.0.listener.accept() {
-                Ok((s, _)) => return PipeConnection::new(s).map(Some),
+                Ok((s, _)) => match PipeConnection::new(s) {
+                    Ok(conn) => return Ok(Some(conn)),
+                    // A client probe (e.g. /api/health) can connect and close before accept()
+                    // completes; macOS XNU may fail setsockopt on the closed peer socket.
+                    Err(_) => continue,
+                },
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(10))
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::Interrupted
+                            | io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::BrokenPipe
+                    ) =>
+                {
+                    continue;
                 }
                 Err(e) => return Err(e.into()),
             }
@@ -250,5 +266,32 @@ mod tests {
         assert!(second.accept(|| true).unwrap().is_none());
         drop(second);
         assert!(!PathBuf::from(path).exists())
+    }
+
+    #[test]
+    fn rapid_probe_and_drop_never_breaks_listener() {
+        let name = format!("jarvis-probe-test-{}", std::process::id());
+        let path = normalize_pipe_name(&name).unwrap();
+        let server = PipeServer::bind(&name).unwrap();
+        // Simulate repeated /api/health probes connecting and dropping before accept().
+        for _ in 0..25 {
+            let probe = socket_path::connect(&name).unwrap();
+            drop(probe);
+        }
+        let mut real = socket_path::connect(&name).unwrap();
+        real.write_all(b"alive\n").unwrap();
+        let mut got = None;
+        for _ in 0..30 {
+            let Some(mut conn) = server.accept(|| false).unwrap() else {
+                break;
+            };
+            if let Ok(Some(line)) = conn.read_line() {
+                got = Some(line);
+                break;
+            }
+        }
+        assert_eq!(got.as_deref(), Some(b"alive".as_slice()));
+        drop(server);
+        assert!(!PathBuf::from(path).exists());
     }
 }

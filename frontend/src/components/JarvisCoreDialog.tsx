@@ -31,6 +31,7 @@ import {
 } from "../types/protocol";
 
 export interface JarvisCoreDialogProps {
+  isMac?: boolean;
   ai: Phase3Ops;
   bridgeMode: BridgeMode;
   voiceAnnouncer: boolean;
@@ -61,6 +62,7 @@ const KEY_PULSE_THROTTLE_MS = 120;
 let lastHandledFocusSignal = 0;
 
 export const JarvisCoreDialog: React.FC<JarvisCoreDialogProps> = ({
+  isMac = false,
   ai,
   bridgeMode,
   voiceAnnouncer: _voiceAnnouncer,
@@ -434,7 +436,7 @@ export const JarvisCoreDialog: React.FC<JarvisCoreDialogProps> = ({
               value={draft}
               onChange={handleInputChange}
               onKeyDown={handleInputKeyDown}
-              placeholder="直接向 Jarvis 下达诊断、清理或调优指令…  (Enter 发送 · Ctrl+J 聚焦)"
+              placeholder={`直接向 Jarvis 下达诊断、清理或调优指令…  (Enter 发送 · ${isMac ? "⌘J" : "Ctrl+J"} 聚焦)`}
               disabled={ai.sending}
               aria-label="向 Jarvis 发送指令"
             />

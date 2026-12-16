@@ -149,7 +149,17 @@ impl CleanerEngine {
         limit: usize,
     ) -> Result<LargeFileScanResult, CleanerError> {
         let start = Instant::now();
-        if !safe(root) || !root.is_dir() || !root.starts_with(home()?) {
+        let home_dir = home()?;
+        let expanded: PathBuf;
+        let root = if root == Path::new("~") {
+            home_dir.as_path()
+        } else if let Ok(rel) = root.strip_prefix("~") {
+            expanded = home_dir.join(rel);
+            expanded.as_path()
+        } else {
+            root
+        };
+        if !safe(root) || !root.is_dir() || !root.starts_with(&home_dir) {
             return Err(CleanerError::BlockedPath(root.display().to_string()));
         }
         let mut entries = vec![];

@@ -29,6 +29,7 @@ import {
 } from "../types/protocol";
 
 export interface AuditPageProps {
+  isMac?: boolean;
   report: AuditReport | { error: string } | null;
   running: boolean;
   fixingActionId: string | null;
@@ -138,6 +139,7 @@ const HealthGauge: React.FC<{ score: number | null; running: boolean }> = ({
 };
 
 export const AuditPage: React.FC<AuditPageProps> = ({
+  isMac = false,
   report: attempt,
   bridgeMode, isElevated, onRelaunchElevated, onAskAi, onNavigate,
   running,
@@ -207,7 +209,9 @@ export const AuditPage: React.FC<AuditPageProps> = ({
       title="体检与排障"
       description={
         forensics
-          ? "对照 Windows 事件日志、转储和安全账本，逐项核实原因假设。"
+          ? isMac
+            ? "对照 macOS 系统诊断报告和安全账本，逐项核实崩溃线索。"
+            : "对照 Windows 事件日志、转储和安全账本，逐项核实原因假设。"
           : "六维全机诊断 · 查看实测证据与修复建议，修复前先写入安全账本。"
       }
       actions={
@@ -221,7 +225,7 @@ export const AuditPage: React.FC<AuditPageProps> = ({
                 className={forensics === crash ? "jv-mode-btn active" : "jv-mode-btn"}
                 onClick={() => setForensics(crash)}
               >
-                {crash ? "蓝屏与故障溯源" : "六维全机体检"}
+                {crash ? (isMac ? "诊断与崩溃日志" : "蓝屏与故障溯源") : "六维全机体检"}
               </button>
             ))}
           </div>

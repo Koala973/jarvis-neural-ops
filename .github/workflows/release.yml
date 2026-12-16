@@ -77,6 +77,7 @@ jobs:
         working-directory: frontend
       - run: cargo build --release --workspace --locked
       - run: bash scripts/build-macos-dmg.sh "$TAG" --skip-build
+      - run: bash scripts/verify-macos.sh release/Jarvis.app
       - uses: actions/upload-artifact@v4
         with:
           name: macos

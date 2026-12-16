@@ -35,7 +35,7 @@ type AppResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 #[error("{0}")]
 struct CliError(String);
 
-const HELP: &str = "Usage: jarvis-daemon [--autostart] [--no-tray] [--wait-for-prev] [--pipe-name <name>]\n\
+const HELP: &str = "Usage: jarvis-daemon [--autostart] [--no-tray] [--no-auto-ui] [--wait-for-prev] [--pipe-name <name>]\n\
                     Commands: --install-task | --uninstall-task | --stop | --headless-test | --help";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -53,6 +53,7 @@ struct Options {
     mode: Mode,
     autostart: bool,
     no_tray: bool,
+    no_auto_ui: bool,
     wait_for_prev: bool,
     pipe_name: Option<String>,
 }
@@ -63,6 +64,7 @@ impl Options {
             mode: Mode::Run,
             autostart: false,
             no_tray: false,
+            no_auto_ui: false,
             wait_for_prev: false,
             pipe_name: None,
         };
@@ -75,6 +77,10 @@ impl Options {
                 }
                 "--no-tray" => {
                     options.no_tray = true;
+                    continue;
+                }
+                "--no-auto-ui" => {
+                    options.no_auto_ui = true;
                     continue;
                 }
                 "--wait-for-prev" => {
@@ -107,6 +113,7 @@ impl Options {
             && options.mode != Mode::Stop
             && (options.autostart
                 || options.no_tray
+                || options.no_auto_ui
                 || options.wait_for_prev
                 || options.pipe_name.is_some())
         {
@@ -156,8 +163,9 @@ fn run(options: Options) -> AppResult<()> {
 
 fn run_service(options: Options) -> AppResult<()> {
     let pipe_name = options.pipe_name.as_deref().unwrap_or(DAEMON_PIPE_NAME);
-    let interactive_start =
-        !options.autostart && (!options.no_tray || (cfg!(unix) && options.pipe_name.is_none()));
+    let interactive_start = !options.autostart
+        && !options.no_auto_ui
+        && (!options.no_tray || (cfg!(unix) && options.pipe_name.is_none()));
     // A normal double-click should ask the registered interactive task to start the
     // daemon with its existing elevation, instead of opening a competing daemon.
     if cfg!(windows)
@@ -377,8 +385,10 @@ mod tests {
     #[test]
     fn command_line_distinguishes_modes_and_rejects_missing_pipe_name() {
         let parse = |args: &[&str]| Options::parse(args.iter().map(|arg| (*arg).to_owned()));
-        let options = parse(&["--autostart", "--no-tray", "--pipe-name", "jarvis-unit"]).unwrap();
-        assert!(options.no_tray && options.autostart);
+        let options =
+            parse(&["--autostart", "--no-tray", "--no-auto-ui", "--pipe-name", "jarvis-unit"])
+                .unwrap();
+        assert!(options.no_tray && options.autostart && options.no_auto_ui);
         #[cfg(windows)]
         assert_eq!(options.pipe_name.as_deref(), Some(r"\\.\pipe\jarvis-unit"));
         #[cfg(not(windows))]

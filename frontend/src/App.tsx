@@ -40,6 +40,12 @@ import {
   CockpitPage,
   isCockpitPage,
 } from "./lib/navigation";
+import {
+  cmdPaletteShortcut,
+  detectIsMac,
+  modShortcut,
+  radialShortcut,
+} from "./lib/platform";
 import { soundEngine } from "./lib/sound";
 import { useAmbientWeather } from "./lib/useAmbientWeather";
 import { usePhase2Ops } from "./lib/usePhase2Ops";
@@ -150,6 +156,7 @@ export const App: React.FC = () => {
   });
   const [activePage, setActivePage] = useState<CockpitPage>(() => initialPageFromUrl());
   const [bridgeMode, setBridgeMode] = useState<BridgeMode>("demo");
+  const [hostPlatform, setHostPlatform] = useState<string | null>(null);
   const [bridgeProbed, setBridgeProbed] = useState(false);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [savingConfig, setSavingConfig] = useState(false);
@@ -216,6 +223,11 @@ export const App: React.FC = () => {
     }
   };
   const daemonStatus = hasLiveStatus ? status : null;
+  const isMac = detectIsMac(hostPlatform ?? daemonStatus?.platform);
+  const kbdPalette = cmdPaletteShortcut(isMac);
+  const kbdRadial = radialShortcut(isMac);
+  const kbdRail = modShortcut(isMac, "B");
+  const kbdDialog = modShortcut(isMac, "J");
   useEffect(() => {
     if (bridgeMode !== "online") setHasLiveStatus(false);
   }, [bridgeMode]);
@@ -359,6 +371,9 @@ export const App: React.FC = () => {
   // Initial bridge probe + periodic reconnect check
   const syncLiveBootstrap = useCallback(async () => {
     const probe = await probeBridgeHealth();
+    if (probe.health?.platform) {
+      setHostPlatform(probe.health.platform);
+    }
     setBridgeMode(probe.mode);
     setBridgeProbed(true);
 
@@ -384,6 +399,9 @@ export const App: React.FC = () => {
       }
       if (statusRes.response.type === "status") {
         setStatus(statusRes.response.payload);
+        if (statusRes.response.payload.platform) {
+          setHostPlatform(statusRes.response.payload.platform);
+        }
         setHasLiveStatus(true);
       }
       if (telRes.response.type === "telemetry") {
@@ -893,8 +911,9 @@ export const App: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       const keyLower = e.key.toLowerCase();
 
-      // Ctrl+Shift+K: Command Palette
-      if (e.ctrlKey && e.shiftKey && !e.altKey && keyLower === "k") {
+      // Ctrl+Shift+K / Cmd+Shift+K: Command Palette
+      const primaryMod = isMac ? e.metaKey || e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (primaryMod && e.shiftKey && !e.altKey && keyLower === "k") {
         if (!config.effects.command_palette) return;
         e.preventDefault();
         soundEngine.playClick();
@@ -903,7 +922,7 @@ export const App: React.FC = () => {
         return;
       }
 
-      // Alt+Q: Radial Tactical Wheel
+      // Alt+Q / Option+Q: Radial Tactical Wheel
       if (e.altKey && !e.ctrlKey && !e.metaKey && keyLower === "q") {
         if (!config.effects.radial_menu) return;
         e.preventDefault();
@@ -913,15 +932,15 @@ export const App: React.FC = () => {
         return;
       }
 
-      // Ctrl+B: Toggle Collapsible Navigation Rail
-      if (e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && keyLower === "b") {
+      // Ctrl+B / Cmd+B: Toggle Collapsible Navigation Rail
+      if (primaryMod && !e.shiftKey && !e.altKey && keyLower === "b") {
         e.preventDefault();
         toggleRailCollapsed();
         return;
       }
 
-      // Ctrl+J: Jump to Overview & focus central Jarvis dialog
-      if (e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && keyLower === "j") {
+      // Ctrl+J / Cmd+J: Jump to Overview & focus central Jarvis dialog
+      if (primaryMod && !e.shiftKey && !e.altKey && keyLower === "j") {
         e.preventDefault();
         setPaletteOpen(false);
         setRadialOpen(false);
@@ -956,6 +975,7 @@ export const App: React.FC = () => {
     config.effects.command_palette,
     config.effects.radial_menu,
     focusOverviewDialog,
+    isMac,
     navigate,
     openLedger,
     toggleRailCollapsed,
@@ -1021,7 +1041,7 @@ export const App: React.FC = () => {
         id: "focus-core-dialog",
         label: "中枢 · 聚焦首页中央直连对话框",
         group: "COMMAND",
-        shortcut: "Ctrl+J",
+        shortcut: kbdDialog,
         keywords: "dialog chat core focus 对话 聚焦 中央",
         run: focusOverviewDialog,
       },
@@ -1029,7 +1049,7 @@ export const App: React.FC = () => {
         id: "toggle-rail",
         label: railCollapsed ? "导航 · 展开左侧导航栏" : "导航 · 收起左侧导航栏为紧凑图标轨",
         group: "COMMAND",
-        shortcut: "Ctrl+B",
+        shortcut: kbdRail,
         keywords: "rail sidebar collapse expand 导航栏 折叠 展开 折栏",
         run: toggleRailCollapsed,
       },
@@ -1146,6 +1166,8 @@ export const App: React.FC = () => {
       gameState,
       guardOn,
       handleUpdateConfig,
+      kbdDialog,
+      kbdRail,
       navigate,
       openAiConfig,
       openLedger,
@@ -1253,7 +1275,7 @@ export const App: React.FC = () => {
                 onClick={toggleRailCollapsed}
                 aria-expanded={!railCollapsed}
                 aria-label={railCollapsed ? "展开导航栏" : "收起导航栏"}
-                title={railCollapsed ? undefined : "点击 Logo 收起导航栏 (Ctrl+B)"}
+                title={railCollapsed ? undefined : `点击 Logo 收起导航栏 (${kbdRail})`}
               >
                 <img
                   src="/jarvis-logo.png"
@@ -1270,7 +1292,7 @@ export const App: React.FC = () => {
                 {railCollapsed && (
                   <span className="jv-rail-tooltip" role="tooltip">
                     <span className="jv-rail-tooltip-name">展开导航栏 · {connLabel}</span>
-                    <span className="jv-kbd">Ctrl+B</span>
+                    <span className="jv-kbd">{kbdRail}</span>
                   </span>
                 )}
               </button>
@@ -1280,7 +1302,7 @@ export const App: React.FC = () => {
                   onClick={toggleRailCollapsed}
                   role="button"
                   tabIndex={-1}
-                  title="点击收起导航栏 (Ctrl+B)"
+                  title={`点击收起导航栏 (${kbdRail})`}
                   style={{ cursor: "pointer" }}
                 >
                   <span className="jv-brand-title">JARVIS</span>
@@ -1376,7 +1398,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="jv-rail-icon-act"
-                  aria-label="打开命令面板 (Ctrl+Shift+K)"
+                  aria-label={`打开命令面板 (${kbdPalette})`}
                   onClick={() => {
                     soundEngine.playClick();
                     setRadialOpen(false);
@@ -1386,7 +1408,7 @@ export const App: React.FC = () => {
                   <Command size={15} />
                   <span className="jv-rail-tooltip" role="tooltip">
                     <span className="jv-rail-tooltip-name">命令面板</span>
-                    <span className="jv-kbd">Ctrl+Shift+K</span>
+                    <span className="jv-kbd">{kbdPalette}</span>
                   </span>
                 </button>
               )}
@@ -1395,7 +1417,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className="jv-rail-icon-act"
-                  aria-label="打开径向战术轮盘 (Alt+Q)"
+                  aria-label={`打开径向战术轮盘 (${kbdRadial})`}
                   onClick={() => {
                     soundEngine.playClick();
                     setPaletteOpen(false);
@@ -1405,7 +1427,7 @@ export const App: React.FC = () => {
                   <Compass size={15} />
                   <span className="jv-rail-tooltip" role="tooltip">
                     <span className="jv-rail-tooltip-name">径向轮盘</span>
-                    <span className="jv-kbd">Alt+Q</span>
+                    <span className="jv-kbd">{kbdRadial}</span>
                   </span>
                 </button>
               )}
@@ -1446,7 +1468,7 @@ export const App: React.FC = () => {
                     <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
                       <Command size={12} /> 命令面板
                     </span>
-                    <span className="jv-kbd">Ctrl+Shift+K</span>
+                    <span className="jv-kbd">{kbdPalette}</span>
                   </button>
                 )}
 
@@ -1463,7 +1485,7 @@ export const App: React.FC = () => {
                     <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
                       <Compass size={12} /> 径向轮盘
                     </span>
-                    <span className="jv-kbd">Alt+Q</span>
+                    <span className="jv-kbd">{kbdRadial}</span>
                   </button>
                 )}
               </div>
@@ -1474,7 +1496,7 @@ export const App: React.FC = () => {
 
       {/* Main Cockpit Surface */}
       <main className="jv-main">
-        {bridgeMode === "online" && daemonStatus && !daemonStatus.is_elevated && !warningDismissed && (
+        {!isMac && bridgeMode === "online" && daemonStatus && !daemonStatus.is_elevated && !warningDismissed && (
           <div className="jv-admin-warning" role="status">
             <AlertTriangle size={16} aria-hidden="true" />
             <span>
@@ -1539,6 +1561,7 @@ export const App: React.FC = () => {
             </div>
           ) : activePage === "overview" ? (
             <OverviewPage
+              isMac={isMac}
               telemetry={telemetry}
               cpuHistory={cpuHistory}
               status={status}
@@ -1604,6 +1627,7 @@ export const App: React.FC = () => {
             >
               {activePage === "cleaner" ? (
                 <CleanerPage
+                  isMac={isMac}
                   bridgeMode={bridgeMode}
                   deleteMode={deleteMode}
                   scanning={scanning}
@@ -1613,8 +1637,8 @@ export const App: React.FC = () => {
                   executeResult={executeResult}
                   largeScanning={largeScanning}
                   largeResult={largeResult}
-                  isElevated={status.is_elevated}
-                  onRelaunchElevated={() => void handleRelaunchElevated()}
+                  isElevated={isMac ? undefined : status.is_elevated}
+                  onRelaunchElevated={isMac ? undefined : () => void handleRelaunchElevated()}
                   onChangeMode={(m) => {
                     soundEngine.playClick();
                     setDeleteMode(m);
@@ -1647,13 +1671,14 @@ export const App: React.FC = () => {
                 />
               ) : activePage === "audit" ? (
                 <AuditPage
+                  isMac={isMac}
                   report={ops.auditReport}
                   running={ops.auditRunning}
                   fixingActionId={ops.fixingActionId}
                   fixResults={ops.fixResults}
                   bridgeMode={bridgeMode}
-                  isElevated={status.is_elevated}
-                  onRelaunchElevated={() => void handleRelaunchElevated()}
+                  isElevated={isMac ? undefined : status.is_elevated}
+                  onRelaunchElevated={isMac ? undefined : () => void handleRelaunchElevated()}
                   onNavigate={navigate}
                   onAskAi={handleAskAi}
                   notify={showToast}
@@ -1681,8 +1706,8 @@ export const App: React.FC = () => {
                 <GamePage
                   ops={game}
                   bridgeMode={bridgeMode}
-                  isElevated={status.is_elevated}
-                  onRelaunchElevated={() => void handleRelaunchElevated()}
+                  isElevated={isMac ? undefined : status.is_elevated}
+                  onRelaunchElevated={isMac ? undefined : () => void handleRelaunchElevated()}
                   onOpenLedger={openLedger}
                   onNavigate={navigate}
                 />
@@ -1699,6 +1724,7 @@ export const App: React.FC = () => {
                 />
               ) : (
                 <SettingsPage
+                  isMac={isMac}
                   config={config}
                   status={status}
                   bridgeMode={bridgeMode}
@@ -1708,7 +1734,7 @@ export const App: React.FC = () => {
                   weatherEnabled={ambientWeather.enabled}
                   weatherCity={ambientWeather.city}
                   onUpdateWeather={ambientWeather.updateWeather}
-                  onRelaunchElevated={() => void handleRelaunchElevated()}
+                  onRelaunchElevated={isMac ? undefined : () => void handleRelaunchElevated()}
                   onUpdateConfig={(next) => void handleUpdateConfig(next)}
                   onInstallAutostart={() => void handleAutostart(true)}
                   onUninstallAutostart={() => void handleAutostart(false)}
@@ -1735,6 +1761,7 @@ export const App: React.FC = () => {
       />
 
       <BootBriefing
+        isMac={isMac}
         visible={bootVisible}
         bridgeMode={bridgeMode}
         glassCoreEnabled={config.effects.glass_core}

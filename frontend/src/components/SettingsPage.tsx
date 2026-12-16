@@ -16,6 +16,7 @@ import {
 } from "../types/protocol";
 
 export interface SettingsPageProps {
+  isMac?: boolean;
   config: JarvisConfig;
   status: DaemonStatus;
   bridgeMode: BridgeMode;
@@ -119,6 +120,7 @@ const EFFECT_ITEMS: Array<{
 ];
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
+  isMac = false,
   config,
   status,
   bridgeMode,
@@ -237,12 +239,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <div className="jv-effects-grid">
           {EFFECT_ITEMS.map((item) => {
             const on = config.effects[item.key];
+            const displayTitle =
+              isMac && item.key === "command_palette"
+                ? "命令面板 (⌘⇧K)"
+                : isMac && item.key === "radial_menu"
+                  ? "径向战术轮盘 (⌥Q)"
+                  : item.title;
             return (
               <article key={item.key} className="jv-card jv-effect-card">
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                     <strong style={{ fontSize: "13px", color: "var(--jv-ink)" }}>
-                      {item.title}
+                      {displayTitle}
                     </strong>
                   </div>
                   <div
@@ -302,7 +310,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </span>
         </div>
 
-        {!status.is_elevated && (
+        {!isMac && !status.is_elevated && (
           <div className="jv-permission jv-warning-ink">
             普通权限无法注册 JarvisAuto、读取受保护的 Minidump 或清理 Standby。
             <button type="button" className="jv-btn jv-btn-primary" disabled={!onRelaunchElevated || relaunchBusy}
@@ -329,42 +337,63 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <span className="jv-kv-v">
               {status.is_elevated ? "管理员高权限" : "普通用户权限"}
             </span>
-            <span className="jv-kv-k">计划任务 ({AUTOSTART_TASK_NAME})</span>
-            <span className="jv-kv-v">
-              {status.autostart_task_installed ? "已安装 · 免 UAC 自启" : "未安装"}
+            <span className="jv-kv-k">
+              {isMac ? "登录自启 (LaunchAgent)" : `计划任务 (${AUTOSTART_TASK_NAME})`}
             </span>
-            <span className="jv-kv-k">受限 JobObject 检测</span>
             <span className="jv-kv-v">
-              {status.in_blocking_job ? "受限中" : "无阻塞限制"}
+              {status.autostart_task_installed
+                ? isMac
+                  ? "已安装 · LaunchAgent 自启"
+                  : "已安装 · 免 UAC 自启"
+                : "未安装"}
             </span>
-            <span className="jv-kv-k">Named Pipe 端点</span>
+            {!isMac && (
+              <>
+                <span className="jv-kv-k">受限 JobObject 检测</span>
+                <span className="jv-kv-v">
+                  {status.in_blocking_job ? "受限中" : "无阻塞限制"}
+                </span>
+              </>
+            )}
+            <span className="jv-kv-k">{isMac ? "本地 IPC 端点" : "Named Pipe 端点"}</span>
             <span className="jv-kv-v">{status.pipe_name}</span>
             <span className="jv-kv-k">守护运行时长</span>
             <span className="jv-kv-v">{formatUptime(status.uptime_secs)}</span>
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-            <div>
-              <div className="jv-stat-label" style={{ marginBottom: "6px" }}>
-                关闭窗口行为（系统托盘驻留）
-              </div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+            {isMac ? (
+              <div>
+                <div className="jv-stat-label" style={{ marginBottom: "6px" }}>
+                  窗口与菜单栏行为
+                </div>
                 <span style={{ fontSize: "12px", color: "var(--jv-ink-3)", lineHeight: 1.5 }}>
-                  {config.close_to_tray
-                    ? "已开启：关闭界面后缩入右下角托盘继续后台守护，单击图标即可唤回"
-                    : "默认关闭：关闭界面即彻底退出守护进程与托盘图标（游戏守卫运行中除外）"}
+                  点击左上角红灯将隐藏窗口并驻留顶部菜单栏，单击 Dock 或菜单栏图标可秒速唤回；按 ⌘Q 或在菜单栏选择「退出 JARVIS」可彻底退出守护进程。
                 </span>
-                <Switch
-                  checked={Boolean(config.close_to_tray)}
-                  ariaLabel="关闭窗口后驻留托盘"
-                  onChange={(next) => onUpdateConfig({ ...config, close_to_tray: next })}
-                />
               </div>
-            </div>
+            ) : (
+              <div>
+                <div className="jv-stat-label" style={{ marginBottom: "6px" }}>
+                  关闭窗口行为（系统托盘驻留）
+                </div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+                  <span style={{ fontSize: "12px", color: "var(--jv-ink-3)", lineHeight: 1.5 }}>
+                    {config.close_to_tray
+                      ? "已开启：关闭界面后缩入右下角托盘继续后台守护，单击图标即可唤回"
+                      : "默认关闭：关闭界面即彻底退出守护进程与托盘图标（游戏守卫运行中除外）"}
+                  </span>
+                  <Switch
+                    checked={Boolean(config.close_to_tray)}
+                    ariaLabel="关闭窗口后驻留托盘"
+                    onChange={(next) => onUpdateConfig({ ...config, close_to_tray: next })}
+                  />
+                </div>
+              </div>
+            )}
 
             <div>
               <div className="jv-stat-label" id="autostart-settings" tabIndex={-1} style={{ marginBottom: "6px" }}>
-                Windows 计划任务免 UAC 自启控制
+                {isMac ? "macOS 登录自启控制 (LaunchAgent)" : "Windows 计划任务免 UAC 自启控制"}
               </div>
               <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                 <button
@@ -373,7 +402,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   disabled={autostartBusy}
                   onClick={onInstallAutostart}
                 >
-                  安装计划任务自启
+                  {isMac ? "安装登录自启" : "安装计划任务自启"}
                 </button>
                 <button
                   type="button"
@@ -381,7 +410,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   disabled={autostartBusy}
                   onClick={onUninstallAutostart}
                 >
-                  卸载计划任务自启
+                  {isMac ? "卸载登录自启" : "卸载计划任务自启"}
                 </button>
               </div>
             </div>
@@ -394,7 +423,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 {(
                   [
                     ["dry_run", "仅预览"],
-                    ["recycle_bin", "回收站（推荐）"],
+                    ["recycle_bin", isMac ? "废纸篓（推荐）" : "回收站（推荐）"],
                     ["permanent", "彻底删除"],
                   ] as const
                 ).map(([m, label]) => (

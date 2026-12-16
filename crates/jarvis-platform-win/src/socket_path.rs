@@ -14,13 +14,11 @@ pub fn normalize_pipe_name(name: &str) -> io::Result<String> {
     // world-writable socket parent could allow a fake server to capture the token.
     let private_dir = || -> io::Result<PathBuf> {
         use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-        let user = std::process::Command::new("/usr/bin/id")
-            .arg("-u")
-            .output()?;
-        let uid = String::from_utf8_lossy(&user.stdout)
-            .trim()
-            .parse::<u32>()
-            .map_err(io::Error::other)?;
+        unsafe extern "C" {
+            fn geteuid() -> u32;
+        }
+        // POSIX geteuid() has no failure mode and avoids spawning /usr/bin/id on every probe.
+        let uid = unsafe { geteuid() };
         let path = PathBuf::from(format!("/tmp/jarvis-{uid}"));
         match std::fs::DirBuilder::new().mode(0o700).create(&path) {
             Ok(()) => (),

@@ -29,6 +29,7 @@ import { CoreEffectSignal, GlassCoreStage } from "./GlassCoreStage";
 import { JarvisCoreDialog } from "./JarvisCoreDialog";
 
 export interface OverviewPageProps {
+  isMac?: boolean;
   telemetry: TelemetrySnapshot;
   cpuHistory: number[];
   status: DaemonStatus;
@@ -152,6 +153,7 @@ function GpuReadings({ telemetry }: { telemetry: TelemetrySnapshot }) {
 }
 
 export const OverviewPage: React.FC<OverviewPageProps> = ({
+  isMac = false,
   telemetry,
   cpuHistory,
   status,
@@ -474,6 +476,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
           <div ref={dialogAnchorRef} className="jv-core-dialog-anchor">
             <JarvisCoreDialog
+              isMac={isMac}
               ai={ai}
               bridgeMode={bridgeMode}
               voiceAnnouncer={voiceAnnouncer}
@@ -684,13 +687,17 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               <span className="jv-kv-v">
                 {status.is_elevated ? "管理员高权" : "标准用户"}
               </span>
-              <span className="jv-kv-k">免 UAC 自启</span>
+              <span className="jv-kv-k">{isMac ? "登录自启" : "免 UAC 自启"}</span>
               <span className="jv-kv-v">
                 {status.autostart_task_installed ? "已安装" : (
                   <button
                     type="button"
                     className="jv-autostart-link"
-                    title="前往「特效与设置」的「守护权限与自启」，点击「安装计划任务自启」"
+                    title={
+                      isMac
+                        ? "前往「特效与设置」管理 macOS LaunchAgent 登录自启"
+                        : "前往「特效与设置」的「守护权限与自启」，点击「安装计划任务自启」"
+                    }
                     onClick={() => {
                       onNavigate("settings");
                       requestAnimationFrame(() => document.getElementById("autostart-settings")?.focus());

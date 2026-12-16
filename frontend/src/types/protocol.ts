@@ -93,6 +93,7 @@ export interface DaemonStatus {
   pipe_name: string;
   uptime_secs: number;
   active_state: CoreActivityState;
+  platform?: string;
 }
 
 export interface CleanItemPreview {
@@ -639,6 +640,8 @@ export interface CrashAnalysisReport {
 }
 
 export interface DiskSlimSummary {
+  total_bytes?: number;
+  available_bytes?: number;
   hiberfil_bytes: number;
   pagefile_bytes: number;
   winsxs_bytes: number;

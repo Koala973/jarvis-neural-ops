@@ -179,6 +179,8 @@ pub struct DaemonStatus {
     pub pipe_name: String,
     pub uptime_secs: u64,
     pub active_state: CoreActivityState,
+    #[serde(default)]
+    pub platform: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -528,7 +530,11 @@ impl Default for AiConfig {
             base_url: "https://api.openai.com/v1".into(),
             api_key: String::new(),
             model: "gpt-4o-mini".into(),
-            system_prompt: "你是 Jarvis（贾维斯），运行在本机 Windows 上的独立个人系统优化与诊断中枢。回答简洁精准，优先基于实测硬件、体检与清理数据给出建议；任何修改系统或删除文件的操作必须发起审批卡片等待用户确认。".into(),
+            system_prompt: if cfg!(target_os = "macos") {
+                "你是 Jarvis（贾维斯），运行在本机 macOS 上的独立个人系统优化与诊断中枢。回答简洁精准，优先基于实测硬件、体检与清理数据给出建议；任何修改系统或删除文件的操作必须发起审批卡片等待用户确认。".into()
+            } else {
+                "你是 Jarvis（贾维斯），运行在本机 Windows 上的独立个人系统优化与诊断中枢。回答简洁精准，优先基于实测硬件、体检与清理数据给出建议；任何修改系统或删除文件的操作必须发起审批卡片等待用户确认。".into()
+            },
             temperature_pct: 30,
             stt_mode: VoiceSttMode::CloudApi,
             stt_base_url: "https://api.openai.com/v1".into(),

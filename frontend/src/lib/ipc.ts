@@ -16,6 +16,7 @@ export interface BridgeHealth {
   protocol_version: string;
   daemon_pipe: string;
   daemon_reachable: boolean;
+  platform?: string;
 }
 
 export interface RpcCallResult {

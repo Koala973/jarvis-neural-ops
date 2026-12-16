@@ -110,7 +110,12 @@ fn allowed(
     let Ok(daemon) = daemon.canonicalize() else {
         return false;
     };
-    let expected = daemon.with_file_name("jarvis-ui.exe");
+    let ui_name = if cfg!(windows) {
+        "jarvis-ui.exe"
+    } else {
+        "jarvis-ui"
+    };
+    let expected = daemon.with_file_name(ui_name);
     // A link next to the daemon must not authorize an image in another directory.
     client
         .image_path
@@ -177,9 +182,18 @@ mod tests {
     #[test]
     fn elevated_listener_only_allows_high_or_sibling_ui_of_same_user() {
         let dir = TestDirectory::new().unwrap();
-        let daemon = dir.0.join("jarvis-daemon.exe");
-        let ui = dir.0.join("jarvis-ui.exe");
-        let other = dir.0.join("other").join("jarvis-ui.exe");
+        let daemon = dir.0.join(if cfg!(windows) {
+            "jarvis-daemon.exe"
+        } else {
+            "jarvis-daemon"
+        });
+        let ui_name = if cfg!(windows) {
+            "jarvis-ui.exe"
+        } else {
+            "jarvis-ui"
+        };
+        let ui = dir.0.join(ui_name);
+        let other = dir.0.join("other").join(ui_name);
         fs::create_dir(other.parent().unwrap()).unwrap();
         for path in [&daemon, &ui, &other] {
             fs::write(path, []).unwrap();

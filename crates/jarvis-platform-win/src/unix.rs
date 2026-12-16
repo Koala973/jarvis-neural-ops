@@ -54,16 +54,11 @@ pub fn install_console_stop_handler() -> Result<(), PlatformError> {
 pub mod privilege {
     use super::*;
     pub fn current_user_sid() -> Result<String, PlatformError> {
-        static UID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        if let Some(s) = UID.get() {
-            return Ok(s.clone());
+        unsafe extern "C" {
+            fn geteuid() -> u32;
         }
-        let out = Command::new("/usr/bin/id").arg("-u").output()?;
-        let uid = String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .parse::<u32>()
-            .map_err(|_| PlatformError::Invalid("invalid uid".into()))?;
-        Ok(UID.get_or_init(|| uid.to_string()).clone())
+        // POSIX geteuid() is lock-free and never fails.
+        Ok(unsafe { geteuid() }.to_string())
     }
     pub fn try_is_elevated() -> Result<bool, PlatformError> {
         Ok(current_user_sid()? == "0")
@@ -137,8 +132,13 @@ pub mod instance {
 }
 pub mod user_launch {
     use super::*;
+    use std::process::Stdio;
     pub fn launch_unelevated(exe: &Path) -> Result<(), PlatformError> {
-        let mut c = Command::new(exe).spawn()?;
+        let mut c = Command::new(exe)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
         std::thread::spawn(move || c.wait());
         Ok(())
     }

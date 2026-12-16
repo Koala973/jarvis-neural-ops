@@ -181,6 +181,7 @@ impl Dispatcher {
                     pipe_name: self.pipe_name.clone(),
                     uptime_secs: self.started.elapsed().as_secs(),
                     active_state,
+                    platform: std::env::consts::OS.into(),
                 })
             }
             DaemonRequest::GetConfig => DaemonResponse::Config(

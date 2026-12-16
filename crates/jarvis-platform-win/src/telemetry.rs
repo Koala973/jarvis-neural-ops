@@ -177,7 +177,40 @@ impl TelemetryCollector {
         });
 
         #[cfg(not(windows))]
-        let gpu = Readings::default();
+        let gpu = {
+            let mut r = Readings::default();
+            r.temp_c = gpu_temperature(
+                self.components
+                    .iter()
+                    .filter_map(|c| Some((c.label(), c.temperature()?))),
+            );
+            r
+        };
+        let mut disks = Vec::new();
+        for disk in self.disks.iter() {
+            let mount = disk.mount_point().to_string_lossy().into_owned();
+            #[cfg(not(windows))]
+            if !include_unix_disk(&mount) {
+                continue;
+            }
+            let raw_name = disk.name().to_string_lossy().into_owned();
+            #[cfg(target_os = "macos")]
+            let name = if mount == "/" && (raw_name.is_empty() || raw_name.starts_with("/dev/")) {
+                "Macintosh HD".to_owned()
+            } else {
+                raw_name
+            };
+            #[cfg(not(target_os = "macos"))]
+            let name = raw_name;
+            disks.push(DiskTelemetry {
+                mount_point: mount,
+                name,
+                file_system: disk.file_system().to_string_lossy().into_owned(),
+                total_bytes: disk.total_space(),
+                available_bytes: disk.available_space(),
+                used_bytes: disk.total_space().saturating_sub(disk.available_space()),
+            });
+        }
         TelemetrySnapshot {
             timestamp_ms: timestamp_ms(),
             cpu_brand: self
@@ -196,18 +229,7 @@ impl TelemetryCollector {
             memory_total_bytes: self.system.total_memory(),
             memory_used_bytes: self.system.used_memory(),
             memory_available_bytes: self.system.available_memory(),
-            disks: self
-                .disks
-                .iter()
-                .map(|disk| DiskTelemetry {
-                    mount_point: disk.mount_point().to_string_lossy().into_owned(),
-                    name: disk.name().to_string_lossy().into_owned(),
-                    file_system: disk.file_system().to_string_lossy().into_owned(),
-                    total_bytes: disk.total_space(),
-                    available_bytes: disk.available_space(),
-                    used_bytes: disk.total_space().saturating_sub(disk.available_space()),
-                })
-                .collect(),
+            disks,
             net_rx_bytes_per_sec: bytes_per_second(rx, elapsed),
             net_tx_bytes_per_sec: bytes_per_second(tx, elapsed),
             gpu_name: self.gpu_name.clone(),
@@ -228,12 +250,53 @@ impl TelemetryCollector {
 }
 
 fn sensor_source(gpu: bool, cpu: bool) -> Option<&'static str> {
-    match (gpu, cpu) {
-        (true, true) => Some("NVML + 传感器"),
-        (true, false) => Some("NVML"),
-        (false, true) => Some("系统传感器"),
-        (false, false) => None,
+    #[cfg(windows)]
+    {
+        match (gpu, cpu) {
+            (true, true) => Some("NVML + 传感器"),
+            (true, false) => Some("NVML"),
+            (false, true) => Some("系统传感器"),
+            (false, false) => None,
+        }
     }
+    #[cfg(not(windows))]
+    {
+        if gpu || cpu {
+            Some("系统传感器")
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn include_unix_disk(mount: &str) -> bool {
+    if mount == "/" {
+        return true;
+    }
+    if mount.starts_with("/System/Volumes/")
+        || mount.starts_with("/private/")
+        || mount.starts_with("/dev")
+        || mount.starts_with("/Library/Developer/CoreSimulator")
+        || mount == "/Volumes/Recovery"
+    {
+        return false;
+    }
+    mount.starts_with("/Volumes/") || !mount.starts_with("/System")
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn gpu_temperature<'a>(readings: impl Iterator<Item = (&'a str, f32)>) -> Option<f32> {
+    for (label, temp) in readings {
+        if !(1.0..=125.0).contains(&temp) {
+            continue;
+        }
+        let label = label.to_ascii_lowercase();
+        if ["gpu", "agx"].iter().any(|s| label.contains(s)) {
+            return Some(temp);
+        }
+    }
+    None
 }
 
 fn cpu_temperature<'a>(readings: impl Iterator<Item = (&'a str, f32)>) -> Option<f32> {
@@ -242,15 +305,26 @@ fn cpu_temperature<'a>(readings: impl Iterator<Item = (&'a str, f32)>) -> Option
             continue;
         }
         let label = label.to_ascii_lowercase();
-        if ["gpu", "nvme", "ssd", "disk"]
+        if ["gpu", "nvme", "ssd", "disk", "battery", "nand", "wifi"]
             .iter()
             .any(|s| label.contains(s))
         {
             continue;
         }
-        if ["cpu", "package", "tctl", "tdie", "core", "processor"]
-            .iter()
-            .any(|s| label.contains(s))
+        if [
+            "cpu",
+            "package",
+            "tctl",
+            "tdie",
+            "core",
+            "processor",
+            "pacc",
+            "eacc",
+            "soc mtr",
+            "tc0",
+        ]
+        .iter()
+        .any(|s| label.contains(s))
         {
             return Some(temp);
         }
@@ -402,8 +476,34 @@ mod tests {
     fn source_only_reports_available_readings() {
         assert_eq!(sensor_source(false, false), None);
         assert_eq!(sensor_source(false, true), Some("系统传感器"));
-        assert_eq!(sensor_source(true, false), Some("NVML"));
-        assert_eq!(sensor_source(true, true), Some("NVML + 传感器"));
+        #[cfg(windows)]
+        {
+            assert_eq!(sensor_source(true, false), Some("NVML"));
+            assert_eq!(sensor_source(true, true), Some("NVML + 传感器"));
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(sensor_source(true, false), Some("系统传感器"));
+            assert_eq!(sensor_source(true, true), Some("系统传感器"));
+        }
+    }
+
+    #[test]
+    fn macos_disk_filter_and_apple_silicon_sensors() {
+        assert!(include_unix_disk("/"));
+        assert!(include_unix_disk("/Volumes/ExternalSSD"));
+        assert!(!include_unix_disk("/System/Volumes/Data"));
+        assert!(!include_unix_disk("/System/Volumes/VM"));
+        assert!(!include_unix_disk("/System/Volumes/Preboot"));
+        assert!(!include_unix_disk("/Volumes/Recovery"));
+        assert_eq!(
+            cpu_temperature([("NAND CH0 temp", 34.0), ("pACC MTR Temp Sensor0", 48.5)].into_iter()),
+            Some(48.5)
+        );
+        assert_eq!(
+            gpu_temperature([("pACC MTR Temp Sensor0", 48.5), ("GPU MTR Temp Sensor1", 44.0)].into_iter()),
+            Some(44.0)
+        );
     }
 
     #[test]

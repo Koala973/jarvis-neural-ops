@@ -33,6 +33,7 @@ import {
 } from "../types/protocol";
 
 export interface CleanerPageProps {
+  isMac?: boolean;
   bridgeMode?: BridgeMode;
   deleteMode: CleanDeleteMode;
   scanning: boolean;
@@ -101,7 +102,7 @@ const exampleDisk: DiskSlimSummary = {
   downloads_installers_count: 9, hibernation_enabled: true,
 };
 
-function DiskOverview({ demo }: { demo: boolean }) {
+function DiskOverview({ demo, isMac }: { demo: boolean; isMac: boolean }) {
   const [data, setData] = useState<DiskSlimSummary | null>(demo ? exampleDisk : null);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -117,12 +118,23 @@ function DiskOverview({ demo }: { demo: boolean }) {
     });
     return () => { live = false; };
   }, [demo, refresh]);
-  const stats = [
-    ["休眠文件", "hiberfil.sys", data?.hiberfil_bytes, data?.hibernation_enabled === false ? "休眠已关闭，无需手动处理" : "关闭休眠会影响快速启动"],
-    ["虚拟内存", "pagefile.sys", data?.pagefile_bytes, "建议保留系统自动管理"],
-    ["系统组件存储", "WinSxS", data?.winsxs_bytes, "使用系统磁盘清理，切勿手动删除"],
-    ["下载目录安装包", ".exe / .msi", data?.downloads_installers_bytes, data ? data.downloads_installers_count + " 个 · 核对后再删除旧版本" : "核对后再删除旧版本"],
-  ] as const;
+  const stats = isMac
+    ? ([
+        ["系统盘总容量", "Macintosh HD", data?.total_bytes, "APFS 根卷总容量"],
+        ["系统盘可用空间", "Available", data?.available_bytes, "实时可用余量"],
+        [
+          "下载目录安装包",
+          ".dmg / .pkg",
+          data?.downloads_installers_bytes,
+          data ? data.downloads_installers_count + " 个 · 核对后再删除旧安装包" : "核对后再删除旧安装包",
+        ],
+      ] as const)
+    : ([
+        ["休眠文件", "hiberfil.sys", data?.hiberfil_bytes, data?.hibernation_enabled === false ? "休眠已关闭，无需手动处理" : "关闭休眠会影响快速启动"],
+        ["虚拟内存", "pagefile.sys", data?.pagefile_bytes, "建议保留系统自动管理"],
+        ["系统组件存储", "WinSxS", data?.winsxs_bytes, "使用系统磁盘清理，切勿手动删除"],
+        ["下载目录安装包", ".exe / .msi", data?.downloads_installers_bytes, data ? data.downloads_installers_count + " 个 · 核对后再删除旧版本" : "核对后再删除旧版本"],
+      ] as const);
   return (
     <section className="jv-card" aria-label="系统空间大户概览">
       <div className="jv-card-head">
@@ -146,6 +158,7 @@ function DiskOverview({ demo }: { demo: boolean }) {
 }
 
 export const CleanerPage: React.FC<CleanerPageProps> = ({
+  isMac = false,
   bridgeMode,
   deleteMode,
   scanning,
@@ -190,8 +203,20 @@ export const CleanerPage: React.FC<CleanerPageProps> = ({
     return () => window.removeEventListener("keydown", close);
   }, [confirmOpen]);
 
+  const visibleTabs = useMemo(
+    () => (isMac ? tabs.filter((t) => t.id !== "registry") : tabs),
+    [isMac]
+  );
+
   // Large File X-Ray state
-  const [rootPath, setRootPath] = useState("C:\\Users");
+  const [rootPath, setRootPath] = useState(() => (isMac ? "~" : "C:\\Users"));
+  React.useEffect(() => {
+    setRootPath((prev) => {
+      if (isMac && prev === "C:\\Users") return "~";
+      if (!isMac && prev === "~") return "C:\\Users";
+      return prev;
+    });
+  }, [isMac]);
   const [minSizeMb, setMinSizeMb] = useState(100);
   const [limit, setLimit] = useState(50);
   const [selectedLargePaths, setSelectedLargePaths] = useState<string[]>([]);
@@ -282,9 +307,27 @@ export const CleanerPage: React.FC<CleanerPageProps> = ({
     !largeScanning && !scanning &&
     (selectedSummary.categoryCount > 0 || selectedSummary.extraCount > 0);
 
+  const modeLabels = useMemo(
+    () =>
+      isMac
+        ? {
+            ...MODE_LABELS,
+            recycle_bin: {
+              title: "移入废纸篓（默认）",
+              subtitle: "可从 macOS 废纸篓随时恢复",
+            },
+          }
+        : MODE_LABELS,
+    [isMac]
+  );
+
   const outcome = executeResult && {
     dry_run: { bytes: "预演预计释放", verb: "预计处理", note: "预演结束，未删除任何文件" },
-    recycle_bin: { bytes: "移入回收站", verb: "移入回收站", note: "清空回收站后才会释放磁盘空间" },
+    recycle_bin: {
+      bytes: isMac ? "移入废纸篓" : "移入回收站",
+      verb: isMac ? "移入废纸篓" : "移入回收站",
+      note: isMac ? "清倒废纸篓后才会释放磁盘空间" : "清空回收站后才会释放磁盘空间",
+    },
     permanent: { bytes: "永久释放", verb: "永久删除", note: "已处理的文件已永久删除" },
   }[executeResult.mode];
 
@@ -294,9 +337,9 @@ export const CleanerPage: React.FC<CleanerPageProps> = ({
       <div className="jv-mode-group" role="radiogroup" aria-label="清理删除模式">
         {(["dry_run", "recycle_bin", "permanent"] as const).map(m => (
           <button key={m} type="button" role="radio" aria-checked={deleteMode === m}
-            className={`jv-mode-btn ${deleteMode === m ? "active" : ""} ${MODE_LABELS[m].danger ? "danger" : ""}`}
-            disabled={executing} onClick={() => onChangeMode(m)} title={MODE_LABELS[m].subtitle}>
-            {MODE_LABELS[m].title}
+            className={`jv-mode-btn ${deleteMode === m ? "active" : ""} ${modeLabels[m].danger ? "danger" : ""}`}
+            disabled={executing} onClick={() => onChangeMode(m)} title={modeLabels[m].subtitle}>
+            {modeLabels[m].title}
           </button>
         ))}
       </div>
@@ -328,7 +371,7 @@ export const CleanerPage: React.FC<CleanerPageProps> = ({
         }
       />
       <div className="jv-tabs" role="tablist" aria-label="深度清理">
-        {tabs.map(({ id, label, icon: Icon }) => (
+        {visibleTabs.map(({ id, label, icon: Icon }) => (
           <button key={id} type="button" role="tab" aria-selected={subTab === id}
             className={`jv-tab ${subTab === id ? "active" : ""}`} onClick={() => {
               if (id === "apps") setAppsOpened(true);
@@ -340,7 +383,7 @@ export const CleanerPage: React.FC<CleanerPageProps> = ({
           </button>
         ))}
       </div>
-      {subTab === "categories" && <DiskOverview key={bridgeMode} demo={demo} />}
+      {subTab === "categories" && <DiskOverview key={bridgeMode} demo={demo} isMac={isMac} />}
       {isElevated === false && (fileTab || !demo) && (
         <div className="jv-card jv-permission">
           普通权限下可能跳过部分系统目录或注册表项。
@@ -833,13 +876,13 @@ export const CleanerPage: React.FC<CleanerPageProps> = ({
                 }}
               >
                 <strong style={{ color: "var(--jv-red-ink)" }}>彻底删除后无法恢复。</strong>
-                文件将绕过 Windows 回收站，请核对上方清单后再确认。
+                文件将绕过{isMac ? " macOS 废纸篓" : " Windows 回收站"}，请核对上方清单后再确认。
               </div>
             )}
 
             <div className="jv-kv-grid" style={{ padding: "10px 12px", background: "var(--jv-surface-muted)" }}>
               <span className="jv-kv-k">执行模式</span>
-              <span className="jv-kv-v">{MODE_LABELS[deleteMode].title}</span>
+              <span className="jv-kv-v">{modeLabels[deleteMode].title}</span>
               <span className="jv-kv-k">勾选分类数</span>
               <span className="jv-kv-v">{selectedSummary.categoryCount} 项</span>
               <span className="jv-kv-k">额外大文件</span>

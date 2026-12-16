@@ -51,6 +51,7 @@ struct HealthResponse<'a> {
     protocol_version: &'a str,
     daemon_pipe: &'a str,
     daemon_reachable: bool,
+    platform: &'a str,
 }
 
 #[derive(Serialize)]
@@ -599,6 +600,7 @@ fn handle_connection(mut stream: TcpStream, state: &ServerState) -> io::Result<(
             protocol_version: PROTOCOL_VERSION,
             daemon_pipe: state.forwarder.pipe_name(),
             daemon_reachable: state.forwarder.is_daemon_reachable(),
+            platform: std::env::consts::OS,
         };
         return write_json(&mut stream, 200, "OK", &health, head_only);
     }

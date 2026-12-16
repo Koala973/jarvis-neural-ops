@@ -1,5 +1,6 @@
 #[cfg(windows)]
 use std::ffi::OsStr;
+#[cfg(windows)]
 use std::fs;
 use std::io;
 #[cfg(windows)]
@@ -15,6 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaunchMethod {
+    #[cfg_attr(not(windows), allow(dead_code))]
     EdgeApp(PathBuf),
     DefaultBrowser,
 }
@@ -176,23 +178,10 @@ pub fn launch_desktop_window(url: &str) -> io::Result<LaunchMethod> {
 
 #[cfg(not(windows))]
 pub fn launch_desktop_window(url: &str) -> io::Result<LaunchMethod> {
-    let home = std::env::home_dir().ok_or_else(|| io::Error::other("HOME unavailable"))?;
-    for app in ["Google Chrome", "Microsoft Edge", "Brave Browser"] {
-        for root in [PathBuf::from("/Applications"), home.join("Applications")] {
-            let exe = root.join(format!("{app}.app/Contents/MacOS/{app}"));
-            if exe.is_file() {
-                let profile = home.join("Library/Application Support/Jarvis/ui-profile");
-                fs::create_dir_all(&profile)?;
-                if Command::new(&exe)
-                    .args(build_edge_app_args(url, &profile))
-                    .spawn()
-                    .is_ok()
-                {
-                    return Ok(LaunchMethod::EdgeApp(exe));
-                }
-            }
-        }
-    }
+    // On macOS, Jarvis.app hosts the cockpit in a native WKWebView via `--bridge-only`.
+    // When `jarvis-ui` is run directly from a terminal, use `/usr/bin/open` instead of
+    // raw-exec'ing Chrome's inner binary (which bounces a duplicate Chrome Dock icon and
+    // triggers macOS Keychain prompts).
     if !Command::new("/usr/bin/open").arg(url).status()?.success() {
         return Err(io::Error::other("browser unavailable"));
     }

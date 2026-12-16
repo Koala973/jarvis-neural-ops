@@ -619,3 +619,21 @@ fn unix_retries_only_after_token_rejection() {
     fs::remove_file(path).unwrap();
     fs::remove_file(token).unwrap();
 }
+
+#[cfg(all(test, not(windows)))]
+#[test]
+fn unix_is_available_probe_connects_cleanly() {
+    use std::os::unix::net::UnixListener;
+    let name = format!("jarvis-ui-avail-{}", std::process::id());
+    let path = socket_path::normalize_pipe_name(&name).unwrap();
+    if let Some(parent) = Path::new(&path).parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    let token = PathBuf::from(&path).with_extension("token");
+    let client = NamedPipeClient::new(name, token);
+    assert!(!client.is_available());
+    let listener = UnixListener::bind(&path).unwrap();
+    assert!(client.is_available());
+    drop(listener);
+    fs::remove_file(path).unwrap();
+}

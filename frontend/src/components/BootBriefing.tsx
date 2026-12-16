@@ -3,6 +3,7 @@ import { BridgeMode } from "../lib/ipc";
 import { soundEngine } from "../lib/sound";
 
 interface BootBriefingProps {
+  isMac?: boolean;
   visible: boolean;
   bridgeMode: BridgeMode;
   glassCoreEnabled: boolean;
@@ -26,6 +27,7 @@ const STEP_INTERVAL_MS = 280;
 const HOLD_AFTER_LAST_MS = 480;
 
 export const BootBriefing: React.FC<BootBriefingProps> = ({
+  isMac = false,
   visible,
   bridgeMode,
   glassCoreEnabled,
@@ -101,6 +103,12 @@ export const BootBriefing: React.FC<BootBriefingProps> = ({
 
         <div className="jv-boot-checks">
           {STEPS.map((line, idx) => {
+            const displayLine =
+              isMac && idx === 2
+                ? "03 FORENSICS  // 六维并行系统体检与 macOS 诊断日志溯源"
+                : isMac && idx === 7
+                  ? "08 OPTICS     // 本机 Unix Socket 鉴权桥接与权限核验"
+                  : line;
             const ready = idx < stepCount;
             return (
               <div
@@ -108,7 +116,7 @@ export const BootBriefing: React.FC<BootBriefingProps> = ({
                 className="jv-boot-row"
                 style={{ opacity: ready ? 1 : 0.25 }}
               >
-                <span>{line}</span>
+                <span>{displayLine}</span>
                 <span className={ready ? "jv-boot-ok" : ""}>
                   {ready ? `[${statusTag(idx)}]` : "[...]"}
                 </span>

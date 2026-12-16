@@ -39,3 +39,9 @@ jobs:
       - run: node --check gateway/cloudflare-worker.js
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --no-deps --locked
+      - name: Build and verify macOS Jarvis.app end-to-end
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --release --workspace --locked
+          bash scripts/build-macos-dmg.sh v0.1.0 --skip-build
+          bash scripts/verify-macos.sh release/Jarvis.app
