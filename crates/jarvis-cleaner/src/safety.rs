@@ -462,15 +462,29 @@ pub(crate) fn inspect(path: &Path) -> Result<InspectedPath, PathIssue> {
 }
 
 #[cfg(windows)]
-fn pin_file(path: &Path) -> Result<fs::File, PathIssue> {
+pub(crate) fn pin_file(path: &Path) -> Result<fs::File, PathIssue> {
+    open_leaf(path, false)
+}
+
+pub(crate) fn pin_for_delete(path: &Path) -> Result<fs::File, PathIssue> {
+    open_leaf(path, true)
+}
+
+fn open_leaf(path: &Path, delete: bool) -> Result<fs::File, PathIssue> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
     };
 
+    let (access, share) = if delete {
+        (FILE_READ_ATTRIBUTES | DELETE, FILE_SHARE_READ)
+    } else {
+        (FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE)
+    };
     let file = fs::OpenOptions::new()
-        .access_mode(0)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .access_mode(access)
+        .share_mode(share)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     if has_reparse_attribute(&file.metadata()?) {

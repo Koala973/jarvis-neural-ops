@@ -1,4 +1,6 @@
-//! Parallel Windows cleaner with a configurable ruleset.
+//! Platform cleaners with a shared process-local scan history.
+
+mod snapshot;
 
 #[cfg(windows)]
 mod disk_slim;
@@ -24,9 +26,8 @@ mod scanner;
 mod tests;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime};
 
 use jarvis_protocol::{
     CleanExecuteRequest, CleanExecuteResult, CleanScanResult, LargeFileScanResult,
@@ -35,10 +36,14 @@ use jarvis_protocol::{
 use rayon::prelude::*;
 use thiserror::Error;
 
-static SCAN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
 #[derive(Debug, Error)]
 pub enum CleanerError {
+    #[error("本次扫描文件过多，无法保存完整快照。请按分类缩小范围或分批清理后重新扫描")]
+    SnapshotTooLarge,
+    #[error("扫描快照已过期或不存在，请重新扫描")]
+    SnapshotExpired,
+    #[error("清理范围与扫描快照不符，请重新扫描")]
+    SnapshotMismatch,
     #[error("rules load failed: {0}")]
     RulesLoad(String),
     #[error("unsafe path blocked: {0}")]
@@ -90,26 +95,13 @@ impl CleanerEngine {
     pub fn scan_all(&self) -> Result<CleanScanResult, CleanerError> {
         let start = Instant::now();
         let now = SystemTime::now();
-        let categories: Vec<_> = self
+        let budget = snapshot::ScanBudget::default();
+        let scans = self
             .rules
             .par_iter()
-            .map(|rule| scanner::scan_rule(rule, now))
+            .map(|rule| scanner::scan_rule(rule, now, &budget))
             .collect();
-        let timestamp = now
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
-        let sequence = SCAN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        Ok(CleanScanResult {
-            scan_id: format!("{timestamp}-{}-{sequence}", std::process::id()),
-            duration_ms: start.elapsed().as_millis() as u64,
-            total_files: categories.iter().map(|category| category.file_count).sum(),
-            total_bytes: categories
-                .iter()
-                .map(|category| category.total_bytes)
-                .fold(0, u64::saturating_add),
-            categories,
-        })
+        snapshot::publish(start, scans)
     }
 
     pub fn scan_large_files(
@@ -120,13 +112,19 @@ impl CleanerEngine {
     ) -> Result<LargeFileScanResult, CleanerError> {
         scanner::scan_large_files(root_path, min_size_mb, limit)
     }
+}
 
+impl CleanerEngine {
     pub fn execute(&self, req: &CleanExecuteRequest) -> Result<CleanExecuteResult, CleanerError> {
         let _guard = self
             .execution
             .lock()
             .map_err(|_| std::io::Error::other("cleaner execution lock poisoned"))?;
-        Ok(executor::execute(&self.rules, req))
+        let snapshot = snapshot::lookup(req)?;
+        #[cfg(windows)]
+        return Ok(executor::execute(&self.rules, req, snapshot.as_deref()));
+        #[cfg(not(windows))]
+        self.execute_inner(req, snapshot.as_deref())
     }
 }
 

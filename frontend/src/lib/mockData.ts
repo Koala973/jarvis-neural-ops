@@ -708,7 +708,7 @@ function createDemoEngine(): DemoEngine {
       title: "深度清理 · 6 个分类移入回收站",
       target: "Windows 回收站",
       previous_value: null,
-      applied_value: "释放 9.18 GB · 12,036 个文件",
+      applied_value: "已移入回收站 9.18 GB · 12,036 个文件",
       reversible: false,
       auto_restore_on_crash: false,
       status: "applied",
@@ -1800,12 +1800,12 @@ function proposeClean(
         title: `AI 审批 · 深度清理 ${ids.length} 个分类移入回收站`,
         target: "Windows 回收站",
         previous: null,
-        applied: `释放 ${formatBytes(res.total_freed_bytes)} · ${res.total_deleted_files.toLocaleString()} 个文件`,
+        applied: `已移入回收站 ${formatBytes(res.total_freed_bytes)} · ${res.total_deleted_files.toLocaleString()} 个文件`,
         reversible: false,
         autoRestore: false,
       });
       return {
-        message: `已移入回收站 ${res.total_deleted_files.toLocaleString()} 个文件，释放 ${formatBytes(res.total_freed_bytes)}${
+        message: `已移入回收站 ${res.total_deleted_files.toLocaleString()} 个文件，共 ${formatBytes(res.total_freed_bytes)}${
           res.total_skipped_files > 0 ? `，${res.total_skipped_files} 个占用中的文件已安全跳过` : ""
         }。`,
         ledgerEntryId: entry.id,

@@ -12,6 +12,7 @@ use rayon::Scope;
 
 use crate::rules::Rule;
 use crate::safety::{self, DirectoryGuard, InspectedPath, PathIssue};
+use crate::snapshot::{FileStamp, Files, ScanBudget};
 use crate::CleanerError;
 
 const PREVIEW_LIMIT: usize = 10;
@@ -26,6 +27,7 @@ struct FileItem {
 }
 
 struct ScanStats {
+    matches: Files,
     files: u64,
     bytes: u64,
     reparse: u64,
@@ -35,6 +37,7 @@ struct ScanStats {
 impl ScanStats {
     fn new() -> Self {
         Self {
+            matches: Vec::new(),
             files: 0,
             bytes: 0,
             reparse: 0,
@@ -46,6 +49,15 @@ impl ScanStats {
         if !metadata.is_file() || !safety::old_enough(&metadata, options.now, options.min_age_secs)
         {
             return;
+        }
+        // Large file rankings do not participate in category snapshots.
+        if let Some(budget) = options.budget {
+            let Some(stamp) = FileStamp::read(&path, &metadata) else {
+                return;
+            };
+            if budget.reserve() {
+                self.matches.push((path.clone(), stamp));
+            }
         }
         let size_bytes = metadata.len();
         self.files += 1;
@@ -78,6 +90,7 @@ impl ScanStats {
     }
 
     fn merge(&mut self, other: Self, limit: usize) {
+        self.matches.extend(other.matches);
         self.files += other.files;
         self.bytes = self.bytes.saturating_add(other.bytes);
         self.reparse += other.reparse;
@@ -94,7 +107,8 @@ impl ScanStats {
     }
 }
 
-struct ScanOptions {
+struct ScanOptions<'a> {
+    budget: Option<&'a ScanBudget>,
     now: SystemTime,
     min_age_secs: u64,
     min_size: Option<u64>,
@@ -201,7 +215,11 @@ fn scan_roots(paths: &[PathBuf], options: &ScanOptions) -> ScanStats {
     total.into_inner().expect("scan statistics lock")
 }
 
-pub(crate) fn scan_rule(rule: &Rule, now: SystemTime) -> CleanCategorySummary {
+pub(crate) fn scan_rule(
+    rule: &Rule,
+    now: SystemTime,
+    budget: &ScanBudget,
+) -> (CleanCategorySummary, Files) {
     let resolved = rule.resolve();
     let keys: HashSet<_> = resolved
         .paths
@@ -219,9 +237,10 @@ pub(crate) fn scan_rule(rule: &Rule, now: SystemTime) -> CleanCategorySummary {
         })
         .cloned()
         .collect();
-    let stats = scan_roots(
+    let mut stats = scan_roots(
         &scan_paths,
         &ScanOptions {
+            budget: Some(budget),
             now,
             min_age_secs: rule.min_age_secs,
             min_size: None,
@@ -229,7 +248,8 @@ pub(crate) fn scan_rule(rule: &Rule, now: SystemTime) -> CleanCategorySummary {
             blocked: |path| safety::validate_safe_target(path).is_err(),
         },
     );
-    CleanCategorySummary {
+    let matches = std::mem::take(&mut stats.matches);
+    let summary = CleanCategorySummary {
         id: rule.id.clone(),
         name: rule.name.clone(),
         group: rule.group.clone(),
@@ -252,7 +272,8 @@ pub(crate) fn scan_rule(rule: &Rule, now: SystemTime) -> CleanCategorySummary {
                 modified_epoch_secs: item.modified_epoch_secs,
             })
             .collect(),
-    }
+    };
+    (summary, matches)
 }
 
 pub(crate) fn scan_large_files(
@@ -276,6 +297,7 @@ pub(crate) fn scan_large_files(
     let stats = scan_roots(
         std::slice::from_ref(&root.path),
         &ScanOptions {
+            budget: None,
             now: SystemTime::now(),
             min_age_secs: 0,
             min_size: Some(min_size_mb.saturating_mul(MIB)),

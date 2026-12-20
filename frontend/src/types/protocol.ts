@@ -139,6 +139,7 @@ export interface LargeFileScanResult {
 }
 
 export interface CleanExecuteRequest {
+  scan_id?: string | null;
   category_ids: string[];
   extra_paths: string[];
   mode: CleanDeleteMode;

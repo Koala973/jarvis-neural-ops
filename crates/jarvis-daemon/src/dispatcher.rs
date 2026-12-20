@@ -22,9 +22,9 @@ use jarvis_platform_win::{
     user_launch,
 };
 use jarvis_protocol::{
-    CleanDeleteMode, CleanExecuteRequest, CoreActivityState, DaemonRequest, DaemonResponse,
-    DaemonStatus, IpcRequestEnvelope, IpcResponseEnvelope, JarvisConfig, LedgerCategory,
-    LedgerEntry, ScenePresetId, PROTOCOL_VERSION,
+    CleanDeleteMode, CleanExecuteRequest, CleanExecuteResult, CoreActivityState, DaemonRequest,
+    DaemonResponse, DaemonStatus, IpcRequestEnvelope, IpcResponseEnvelope, JarvisConfig,
+    LedgerCategory, LedgerEntry, ScenePresetId, PROTOCOL_VERSION,
 };
 use jarvis_tuner::TunerEngine;
 use jarvis_voice::VoiceEngine;
@@ -277,21 +277,7 @@ impl Dispatcher {
             DaemonRequest::ExecuteClean(request) => {
                 let _activity = self.begin_activity(CoreActivityState::Cleaning)?;
                 let outcome = CleanerEngine::new_default()?.execute(&request)?;
-                if outcome.mode != CleanDeleteMode::DryRun && outcome.total_deleted_files > 0 {
-                    let _ = self.ledger.record_applied(NewLedgerRecord {
-                        checkpoint_id: None,
-                        category: LedgerCategory::Cleaner,
-                        title: format!("深度清理 ({:?})", outcome.mode),
-                        target: format!("{} 个分类", request.category_ids.len()),
-                        previous_value: None,
-                        applied_value: format!(
-                            "释放 {} 字节 / 删除 {} 个文件",
-                            outcome.total_freed_bytes, outcome.total_deleted_files
-                        ),
-                        reversible: false,
-                        auto_restore_on_crash: false,
-                    });
-                }
+                self.record_cleanup("深度清理", &request, &outcome);
                 DaemonResponse::CleanResult(outcome)
             }
             DaemonRequest::InstallAutostartTask => {
@@ -500,6 +486,59 @@ impl Dispatcher {
                 acknowledgement("已发起管理员提权重启，旧守护即将优雅交接并退出")
             }
         })
+    }
+
+    fn record_cleanup(
+        &self,
+        title: &str,
+        request: &CleanExecuteRequest,
+        result: &CleanExecuteResult,
+    ) -> ToolExecutionOutcome {
+        let bytes = result.total_freed_bytes;
+        let files = result.total_deleted_files;
+        let skipped = result.total_skipped_files;
+        let message = match result.mode {
+            CleanDeleteMode::DryRun => {
+                format!("预演可处理 {files} 个文件，共 {bytes} 字节，跳过 {skipped} 个")
+            }
+            CleanDeleteMode::Permanent => {
+                format!("已永久删除 {files} 个文件，已释放 {bytes} 字节，跳过 {skipped} 个")
+            }
+            CleanDeleteMode::RecycleBin => {
+                let bin = if cfg!(target_os = "macos") {
+                    "废纸篓"
+                } else {
+                    "回收站"
+                };
+                format!("已移入{bin} {bytes} 字节，共 {files} 个文件，跳过 {skipped} 个")
+            }
+        };
+        let ledger_entry_id = if result.mode == CleanDeleteMode::DryRun || files == 0 {
+            None
+        } else {
+            let target = match (request.category_ids.len(), request.extra_paths.len()) {
+                (0, paths) => format!("{paths} 个大文件"),
+                (categories, 0) => format!("{categories} 个分类"),
+                (categories, paths) => format!("{categories} 个分类和 {paths} 个大文件"),
+            };
+            self.ledger
+                .record_applied(NewLedgerRecord {
+                    checkpoint_id: None,
+                    category: LedgerCategory::Cleaner,
+                    title: title.into(),
+                    target,
+                    previous_value: None,
+                    applied_value: message.clone(),
+                    reversible: false,
+                    auto_restore_on_crash: false,
+                })
+                .ok()
+                .map(|entry| entry.id)
+        };
+        ToolExecutionOutcome {
+            message,
+            ledger_entry_id,
+        }
     }
 
     fn record_registry_backup(
@@ -822,36 +861,7 @@ impl AiToolRuntime for Dispatcher {
                 let res = CleanerEngine::new_default()
                     .and_then(|eng| eng.execute(&req))
                     .map_err(|e| e.to_string())?;
-                let entry_id = if res.mode != CleanDeleteMode::DryRun && res.total_deleted_files > 0 {
-                    self.ledger
-                        .record_applied(NewLedgerRecord {
-                            checkpoint_id: None,
-                            category: LedgerCategory::Cleaner,
-                            title: format!("AI 审批清理 ({:?})", res.mode),
-                            target: format!("{} 个分类", req.category_ids.len()),
-                            previous_value: None,
-                            applied_value: format!(
-                                "释放 {} 字节 / 删除 {} 个文件",
-                                res.total_freed_bytes, res.total_deleted_files
-                            ),
-                            reversible: false,
-                            auto_restore_on_crash: false,
-                        })
-                        .ok()
-                        .map(|e| e.id)
-                } else {
-                    None
-                };
-                Ok(ToolExecutionOutcome {
-                    message: format!(
-                        "已完成清理（{:?}）：删除 {} 个文件，释放 {:.1} MB，跳过 {} 个",
-                        res.mode,
-                        res.total_deleted_files,
-                        res.total_freed_bytes as f64 / (1024.0 * 1024.0),
-                        res.total_skipped_files
-                    ),
-                    ledger_entry_id: entry_id,
-                })
+                Ok(self.record_cleanup("AI 审批清理", &req, &res))
             }
             "rollback_ledger_entry" => {
                 let entry_id = args["entry_id"]
@@ -1014,6 +1024,53 @@ pub fn find_ui() -> AppResult<PathBuf> {
 mod tests {
     use super::*;
     use crate::config::TestDirectory;
+
+    #[test]
+    fn cleanup_ledger_and_summary_distinguish_moved_and_released_bytes() {
+        let dir = TestDirectory::new().unwrap();
+        let dispatcher = Dispatcher::new(dir.0.clone(), "clean-ledger".into(), true).unwrap();
+        for mode in [
+            CleanDeleteMode::DryRun,
+            CleanDeleteMode::RecycleBin,
+            CleanDeleteMode::Permanent,
+        ] {
+            let req = CleanExecuteRequest {
+                scan_id: Some("scan".into()),
+                category_ids: vec!["cache".into()],
+                extra_paths: vec![],
+                mode,
+            };
+            let result = CleanExecuteResult {
+                mode,
+                duration_ms: 0,
+                total_deleted_files: 2,
+                total_freed_bytes: 123,
+                total_skipped_files: 1,
+                outcomes: vec![],
+            };
+            let summary = dispatcher.record_cleanup("深度清理", &req, &result);
+            assert!(summary.message.contains("123 字节"));
+            assert_eq!(
+                summary.message.contains("释放"),
+                mode == CleanDeleteMode::Permanent
+            );
+            if mode == CleanDeleteMode::DryRun {
+                assert!(summary.ledger_entry_id.is_none());
+                assert!(summary.message.contains("预演"));
+                continue;
+            }
+            if mode == CleanDeleteMode::RecycleBin {
+                assert!(summary.message.contains("已移入"));
+                assert!(!summary.message.contains("删除"));
+            }
+            let entry = dispatcher
+                .ledger
+                .get_entry(&summary.ledger_entry_id.unwrap())
+                .unwrap();
+            assert_eq!(entry.applied_value, summary.message);
+        }
+        assert_eq!(dispatcher.ledger.snapshot().entries.len(), 2);
+    }
 
     #[test]
     fn registry_backup_is_json_and_reversible_in_ledger() {

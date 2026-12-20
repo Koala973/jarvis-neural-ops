@@ -1,5 +1,7 @@
 use super::*;
+use crate::snapshot::{FileStamp, Snapshot};
 use jarvis_protocol::*;
+use std::time::UNIX_EPOCH;
 use std::{collections::BTreeMap, fs, io, os::unix::fs::MetadataExt};
 const RULES: [(&str, &str, &str); 5] = [
     ("caches", "应用缓存", "Library/Caches"),
@@ -75,7 +77,7 @@ fn old(m: &fs::Metadata) -> bool {
         .is_some_and(|d| d.as_secs() >= 7 * 86400)
 }
 pub struct CleanerEngine {
-    execution: Mutex<()>,
+    pub(super) execution: Mutex<()>,
 }
 impl CleanerEngine {
     pub fn new_default() -> Result<Self, CleanerError> {
@@ -92,17 +94,25 @@ impl CleanerEngine {
     pub fn scan_all(&self) -> Result<CleanScanResult, CleanerError> {
         let start = Instant::now();
         let home = home()?;
-        let mut categories = vec![];
+        let mut scans = vec![];
+        let budget = snapshot::ScanBudget::default();
         for (id, name, rel) in RULES {
             let root = home.join(rel);
             let mut top = Vec::new();
+            let mut files = Vec::new();
             let mut file_count = 0;
             let mut total_bytes = 0;
             let skipped_reparse_count = walk(&root, id == "caches", |p, m| {
                 if !old(m) {
                     return;
                 }
+                let Some(stamp) = FileStamp::read(m) else {
+                    return;
+                };
                 file_count += 1;
+                if budget.reserve() {
+                    files.push((p.to_owned(), stamp));
+                }
                 total_bytes += m.len();
                 top.push(CleanItemPreview {
                     path: p.display().to_string(),
@@ -112,35 +122,28 @@ impl CleanerEngine {
                 top.sort_by_key(|i| std::cmp::Reverse(i.size_bytes));
                 top.truncate(10);
             });
-            categories.push(CleanCategorySummary {
-                id: id.into(),
-                name: name.into(),
-                group: "macOS".into(),
-                description: "仅处理七天前的普通文件".into(),
-                risk: CleanRiskLevel::Moderate,
-                default_selected: false,
-                file_count,
-                total_bytes,
-                skipped_reparse_count,
-                matched_roots: if safe(&root) {
-                    vec![root.display().to_string()]
-                } else {
-                    vec![]
+            scans.push((
+                CleanCategorySummary {
+                    id: id.into(),
+                    name: name.into(),
+                    group: "macOS".into(),
+                    description: "仅处理七天前的普通文件".into(),
+                    risk: CleanRiskLevel::Moderate,
+                    default_selected: false,
+                    file_count,
+                    total_bytes,
+                    skipped_reparse_count,
+                    matched_roots: if safe(&root) {
+                        vec![root.display().to_string()]
+                    } else {
+                        vec![]
+                    },
+                    top_items: top,
                 },
-                top_items: top,
-            })
+                files,
+            ));
         }
-        Ok(CleanScanResult {
-            scan_id: format!(
-                "{}-{}",
-                now(),
-                SCAN_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-            ),
-            duration_ms: start.elapsed().as_millis() as u64,
-            total_files: categories.iter().map(|i| i.file_count).sum(),
-            total_bytes: categories.iter().map(|i| i.total_bytes).sum(),
-            categories,
-        })
+        snapshot::publish(start, scans)
     }
     pub fn scan_large_files(
         &self,
@@ -185,11 +188,11 @@ impl CleanerEngine {
             entries,
         })
     }
-    pub fn execute(&self, req: &CleanExecuteRequest) -> Result<CleanExecuteResult, CleanerError> {
-        let _lock = self
-            .execution
-            .lock()
-            .map_err(|_| io::Error::other("cleaner busy"))?;
+    pub(super) fn execute_inner(
+        &self,
+        req: &CleanExecuteRequest,
+        snapshot: Option<&Snapshot>,
+    ) -> Result<CleanExecuteResult, CleanerError> {
         if !req.extra_paths.is_empty()
             || req
                 .category_ids
@@ -212,17 +215,17 @@ impl CleanerEngine {
                 skipped_files: 0,
                 errors: vec![],
             };
-            let skipped = walk(&home.join(rel), id == "caches", |p, m| {
-                if !old(m)
-                    || !safe(p)
-                    || !p.symlink_metadata().is_ok_and(|n| {
-                        n.ino() == m.ino() && n.dev() == m.dev() && n.nlink() == 1 && old(&n)
-                    })
-                {
+            let root = home.join(rel);
+            let mut clean = |p: &Path, expected: &FileStamp| {
+                if !p.starts_with(&root) || !safe(p) {
                     o.skipped_files += 1;
                     return;
                 }
-                if req.mode == CleanDeleteMode::DryRun {
+                let Ok(current) = p.symlink_metadata() else {
+                    o.skipped_files += 1;
+                    return;
+                };
+                if !old(&current) || FileStamp::read(&current).as_ref() != Some(expected) {
                     o.skipped_files += 1;
                     return;
                 }
@@ -235,29 +238,36 @@ impl CleanerEngine {
                     Some(trash.join(format!(
                         "jarvis-{}-{}-{}",
                         now(),
-                        m.ino(),
+                        current.ino(),
                         p.file_name().unwrap().to_string_lossy()
                     )))
                 } else {
                     None
                 };
-                let result = remove_checked(p, destination.as_deref());
-                match result {
-                    Ok(()) => {
-                        o.deleted_files += 1;
-                        if req.mode == CleanDeleteMode::Permanent {
-                            o.freed_bytes += m.len()
-                        }
-                    }
-                    Err(e) => {
+                if req.mode != CleanDeleteMode::DryRun {
+                    if let Err(e) = remove_checked(p, destination.as_deref(), expected) {
                         o.skipped_files += 1;
                         if o.errors.len() < 20 {
-                            o.errors.push(e.to_string())
+                            o.errors.push(e.to_string());
                         }
+                        return;
                     }
                 }
-            });
-            o.skipped_files += skipped;
+                o.deleted_files += 1;
+                o.freed_bytes = o.freed_bytes.saturating_add(current.len());
+            };
+            if let Some(snapshot) = snapshot {
+                for (path, stamp) in &snapshot[id] {
+                    clean(path, stamp);
+                }
+            } else {
+                let skipped = walk(&root, id == "caches", |p, m| {
+                    if let Some(stamp) = FileStamp::read(m) {
+                        clean(p, &stamp);
+                    }
+                });
+                o.skipped_files += skipped;
+            }
             outcomes.push(o)
         }
         Ok(CleanExecuteResult {
@@ -411,6 +421,7 @@ fn ignores_links_and_rejects_extra_paths() {
     assert_eq!(walk(&dir, false, |p, _| files.push(p.to_owned())), 2);
     assert_eq!(files, [dir.join("ok")]);
     let req = CleanExecuteRequest {
+        scan_id: None,
         category_ids: vec![],
         extra_paths: vec![dir.display().to_string()],
         mode: CleanDeleteMode::Permanent,
@@ -420,69 +431,110 @@ fn ignores_links_and_rejects_extra_paths() {
     fs::remove_dir_all(dir).unwrap()
 }
 
-// Pin each parent before mutation. O_NOFOLLOW_ANY rejects symlinks in every
-// component, including a directory swapped after the read-only scan. A replaced
-// last component is never followed by unlinkat or renameatx_np.
-#[cfg(target_os = "macos")]
-fn remove_checked(path: &Path, dest: Option<&Path>) -> io::Result<()> {
+fn remove_checked(path: &Path, dest: Option<&Path>, expected: &FileStamp) -> io::Result<()> {
     use std::{
         ffi::{c_char, CString},
-        os::{
-            fd::AsRawFd,
-            unix::{ffi::OsStrExt, fs::OpenOptionsExt},
-        },
+        os::{fd::AsRawFd, unix::ffi::OsStrExt},
     };
-    const O_DIRECTORY: i32 = 0x00100000;
-    const O_NOFOLLOW_ANY: i32 = 0x20000000;
-    const RENAME_EXCL: u32 = 4;
+
     unsafe extern "C" {
-        fn unlinkat(dir: i32, name: *const c_char, flags: i32) -> i32;
-        fn renameatx_np(
-            from: i32,
+        fn jarvis_remove_checked_at(
+            dir: i32,
             name: *const c_char,
-            to: i32,
-            new_name: *const c_char,
-            flags: u32,
+            trash: i32,
+            dest: *const c_char,
+            expected: *const FileStamp,
         ) -> i32;
     }
+
     fn parent(p: &Path) -> io::Result<(fs::File, CString)> {
         let dir = p.parent().ok_or(io::ErrorKind::InvalidInput)?;
         let name = CString::new(p.file_name().ok_or(io::ErrorKind::InvalidInput)?.as_bytes())?;
-        Ok((
-            fs::File::options()
-                .read(true)
-                .custom_flags(O_DIRECTORY | O_NOFOLLOW_ANY)
-                .open(dir)?,
-            name,
-        ))
-    }
-    let (dir, name) = parent(path)?;
-    let status = if let Some(to) = dest {
-        let (trash, new_name) = parent(to)?;
-        // SAFETY: both directory handles and NUL-terminated leaf names live through the syscall.
-        unsafe {
-            renameatx_np(
-                dir.as_raw_fd(),
-                name.as_ptr(),
-                trash.as_raw_fd(),
-                new_name.as_ptr(),
-                RENAME_EXCL,
-            )
+        let mut options = fs::File::options();
+        options.read(true);
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            const O_DIRECTORY: i32 = 0x00100000;
+            const O_NOFOLLOW_ANY: i32 = 0x20000000;
+            options.custom_flags(O_DIRECTORY | O_NOFOLLOW_ANY);
         }
-    } else {
-        // SAFETY: dir remains open and name is a NUL-terminated leaf without slash.
-        unsafe { unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) }
-    };
-    if status == 0 {
+        Ok((options.open(dir)?, name))
+    }
+
+    let (dir, name) = parent(path)?;
+    let target = dest.map(parent).transpose()?;
+    let (trash, new_name) = target
+        .as_ref()
+        .map_or((-1, std::ptr::null()), |(fd, leaf)| {
+            (fd.as_raw_fd(), leaf.as_ptr())
+        });
+    // SAFETY: both parents, the NUL-terminated leaf names and the stamp live
+    // through the fd-relative fstatat check and the immediately following mutation.
+    if unsafe {
+        jarvis_remove_checked_at(dir.as_raw_fd(), name.as_ptr(), trash, new_name, expected)
+    } == 0
+    {
         Ok(())
     } else {
         Err(io::Error::last_os_error())
     }
 }
-#[cfg(not(target_os = "macos"))]
-fn remove_checked(path: &Path, dest: Option<&Path>) -> io::Result<()> {
-    if let Some(target) = dest {
-        fs::hard_link(path, target)?
+
+#[test]
+fn final_fd_check_rejects_same_inode_overwrite_with_restored_mtime() {
+    use std::time::Duration;
+    let path = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("jarvis-stamp-check-{}", std::process::id()));
+    let modified = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+    let file = fs::File::create_new(&path).unwrap();
+    fs::write(&path, b"old").unwrap();
+    file.set_modified(modified).unwrap();
+    let before = file.metadata().unwrap();
+    let stamp = FileStamp::read(&before).unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    fs::write(&path, b"new").unwrap();
+    file.set_modified(modified).unwrap();
+    let after = file.metadata().unwrap();
+    assert_eq!(before.ino(), after.ino());
+    assert_eq!(before.len(), after.len());
+    assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+    assert!(remove_checked(&path, None, &stamp).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"new");
+    remove_checked(&path, None, &FileStamp::read(&after).unwrap()).unwrap();
+}
+
+#[test]
+fn final_fd_check_rejects_replacements_and_preserves_destinations() {
+    use std::os::unix::fs::symlink;
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("jarvis-final-check-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("cache");
+    let original = dir.join("original");
+    let trash = dir.join("trash");
+    fs::write(&path, b"old").unwrap();
+    let stamp = FileStamp::read(&path.symlink_metadata().unwrap()).unwrap();
+    fs::rename(&path, &original).unwrap();
+    fs::write(&path, b"new").unwrap();
+    for dest in [None, Some(trash.as_path())] {
+        assert!(remove_checked(&path, dest, &stamp).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert!(!trash.exists());
     }
-    fs::remove_file(path)
+    fs::remove_file(&path).unwrap();
+    symlink(&original, &path).unwrap();
+    assert!(remove_checked(&path, None, &stamp).is_err());
+    assert!(path.is_symlink());
+    assert_eq!(fs::read(&original).unwrap(), b"old");
+    let current = FileStamp::read(&original.symlink_metadata().unwrap()).unwrap();
+    fs::write(&trash, b"existing").unwrap();
+    assert!(remove_checked(&original, Some(&trash), &current).is_err());
+    assert_eq!(fs::read(&trash).unwrap(), b"existing");
+    assert!(original.exists());
+    fs::remove_dir_all(dir).unwrap();
 }

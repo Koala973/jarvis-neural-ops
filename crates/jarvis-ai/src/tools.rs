@@ -43,6 +43,7 @@ fn actions() -> Vec<Action> {
             risk: Caution,
             reversible: false,
             fields: json!({"category_ids":{"type":"array","items":id,"minItems":1},
+                "scan_id":{"type":"string","minLength":1,"description":"使用 scan_cleaner 返回的 scan_id，仅处理该次扫描命中的文件"},
                 "mode":{"type":"string","enum":["recycle_bin","permanent","dry_run"]},
                 "extra_paths":{"type":"array","items":id,"maxItems":0}}),
         },
@@ -152,8 +153,9 @@ fn actions() -> Vec<Action> {
 }
 
 fn optional(name: &str, field: &str) -> bool {
-    name == "cu_operate_ui_control"
-        && matches!(field, "window_title" | "control_type" | "expected_state")
+    (name == "execute_clean" && field == "scan_id")
+        || (name == "cu_operate_ui_control"
+            && matches!(field, "window_title" | "control_type" | "expected_state"))
 }
 
 pub fn schemas(anthropic: bool) -> Vec<Value> {
@@ -238,6 +240,9 @@ pub fn approval(name: &str, mut args: Value) -> Result<AiPendingApproval, AiErro
             }
             "execute_clean" => {
                 obj.entry("extra_paths").or_insert(json!([]));
+                if obj.get("scan_id").is_some_and(Value::is_null) {
+                    obj.remove("scan_id");
+                }
             }
             _ => {}
         }
@@ -323,11 +328,23 @@ pub fn approval(name: &str, mut args: Value) -> Result<AiPendingApproval, AiErro
         Some("balanced") => "将调整电源计划并解除进程限制。",
         _ => "",
     };
+    let description = if name == "execute_clean" {
+        let scope = args["scan_id"].as_str().map_or_else(
+            || "执行时按规则重新扫描".to_owned(),
+            |id| format!("仅处理扫描快照 {id} 中的文件"),
+        );
+        format!(
+            "{}。所选分类为 {}。{scope}。",
+            a.title, args["category_ids"]
+        )
+    } else {
+        format!("确认后执行「{}」。{impact}操作参数为 {args}", a.title)
+    };
     Ok(AiPendingApproval {
         id: format!("apr_{}", agent::id()?),
         tool_name: name.into(),
         title: a.title.into(),
-        description: format!("确认后执行「{}」。{impact}操作参数为 {args}", a.title),
+        description,
         risk: a.risk,
         reversible: a.reversible,
         arguments_json: args.to_string(),

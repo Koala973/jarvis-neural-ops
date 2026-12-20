@@ -62,7 +62,7 @@ impl AiToolRuntime for Runtime {
         Ok(match name{
             "get_telemetry"=>json!({"cpu_usage_pct":24,"memory_used_bytes":1048576,"top_processes":["private"]}),
             "run_audit"=>json!({"health_score":87,"warn_count":2}),
-            "scan_cleaner"=>json!({"total_files":4,"total_bytes":2097152,"categories":[
+            "scan_cleaner"=>json!({"scan_id":"test-scan","total_files":4,"total_bytes":2097152,"categories":[
                 {"risk":"safe","id":"win_thumb_cache","file_count":1},{"risk":"caution","id":"other_cache","file_count":3}]}),
             "get_tuner_state"=>json!({"active_scene":"balanced"}),
             "get_ledger"=>json!({"entries":[{}]}),
@@ -177,6 +177,80 @@ fn openai_tool_roundtrip_and_approval_race() {
 }
 
 #[test]
+fn recycle_approval_inherits_only_the_matching_permanent_snapshot() {
+    let dir = Dir::new();
+    let engine = dir.open();
+    let runtime = Runtime::default();
+    let clean = |id: &str, mode: &str, categories: &[&str], scan: Option<&str>| {
+        let mut args = json!({"category_ids":categories,"mode":mode});
+        if let Some(scan) = scan {
+            args["scan_id"] = json!(scan);
+        }
+        json!({"id":id, "type":"function", "function":{"name":"execute_clean", "arguments":args.to_string()}})
+    };
+    let answer = openai(json!({"role":"assistant","content":"请核对清理分类。"}));
+    let (base_url, server) = mock(vec![
+        openai(json!({"tool_calls":[
+            clean("old","permanent",&["logs","cache"],Some("old")),
+            clean("latest","permanent",&["cache","logs"],Some("original")),
+            clean("single","permanent",&["cache"],Some("pending"))
+        ]})),
+        answer.clone(),
+        openai(json!({"tool_calls":[
+            clean("switch","recycle_bin",&["logs","cache"],None),
+            clean("pending","recycle_bin",&["cache"],None),
+            clean("explicit","recycle_bin",&["logs","cache"],Some("explicit")),
+            clean("other","recycle_bin",&["logs"],None)
+        ]})),
+        answer.clone(),
+        openai(json!({"tool_calls":[
+            {"id":"scan","type":"function","function":{"name":"scan_cleaner","arguments":"{}"}},
+            clean("latest-scan","recycle_bin",&["logs","cache"],None)
+        ]})),
+        answer,
+    ]);
+    engine
+        .update_config(AiConfig {
+            base_url,
+            ..Default::default()
+        })
+        .unwrap();
+    let first = engine
+        .send_message("永久删除所选缓存", false, &runtime)
+        .unwrap();
+    let latest = &first.message.approvals[1];
+    engine
+        .resolve_approval(&latest.id, false, &runtime)
+        .unwrap();
+    let switched = engine
+        .send_message(
+            "请将上述缓存清理操作改为「移入回收站」模式，重新生成审批卡。",
+            false,
+            &runtime,
+        )
+        .unwrap();
+    let cards = switched.message.approvals;
+    let scan_id = |card: &AiPendingApproval| {
+        serde_json::from_str::<Value>(&card.arguments_json).unwrap()["scan_id"].clone()
+    };
+    assert_eq!(scan_id(&cards[0]), "original");
+    assert_eq!(scan_id(&cards[1]), "pending");
+    assert_eq!(scan_id(&cards[2]), "explicit");
+    assert!(scan_id(&cards[3]).is_null());
+    assert!(cards[0].description.contains("original"));
+    assert!(runtime.writes.lock().unwrap().is_empty());
+    engine
+        .resolve_approval(&cards[0].id, true, &runtime)
+        .unwrap();
+    assert_eq!(runtime.writes.lock().unwrap()[0].1["scan_id"], "original");
+    let fresh = engine
+        .send_message("重新扫描缓存并移入回收站", false, &runtime)
+        .unwrap();
+    assert_eq!(scan_id(&fresh.message.approvals[0]), "test-scan");
+    server.join().unwrap();
+}
+
+#[test]
 fn anthropic_tool_use_and_probe() {
     let dir = Dir::new();
     let engine = dir.open();
@@ -262,7 +336,7 @@ fn offline_reports_rejection_failure_and_reopen() {
     assert!(cards[2].arguments_json.contains("fix_game_dvr_off"));
     assert_eq!(
         serde_json::from_str::<Value>(&cards[3].arguments_json).unwrap(),
-        json!({"category_ids":["win_thumb_cache"],"mode":"recycle_bin","extra_paths":[]})
+        json!({"scan_id":"test-scan","category_ids":["win_thumb_cache"],"mode":"recycle_bin","extra_paths":[]})
     );
     let engine = dir.open();
     assert_eq!(engine.get_config(), cfg);
@@ -410,6 +484,35 @@ fn response_size_limit_and_header_injection() {
     let err = endpoint.post(&[], b"{}").unwrap_err();
     assert!(err.to_string().contains("4 MiB"));
     server.join().unwrap();
+}
+
+#[test]
+fn cleanup_approval_describes_the_exact_request() {
+    for (mode, label) in [
+        ("dry_run", "预演"),
+        ("recycle_bin", "移入回收站"),
+        ("permanent", "永久删除"),
+    ] {
+        let mut args = json!({"category_ids":["cache","logs"],"mode":mode,"scan_id":"scan-2"});
+        let approval = tools::approval("execute_clean", args.clone()).unwrap();
+        for item in [label, "cache", "logs", "scan-2"] {
+            assert!(approval.description.contains(item));
+        }
+        let request: jarvis_protocol::CleanExecuteRequest =
+            serde_json::from_str(&approval.arguments_json).unwrap();
+        assert_eq!(request.scan_id.as_deref(), Some("scan-2"));
+        assert_eq!(request.category_ids, ["cache", "logs"]);
+        assert_eq!(serde_json::to_value(request.mode).unwrap(), mode);
+        assert!(request.extra_paths.is_empty());
+        args["scan_id"] = json!(" ");
+        assert!(tools::approval("execute_clean", args).is_err());
+    }
+    let legacy = tools::approval(
+        "execute_clean",
+        json!({"category_ids":["cache"],"mode":"dry_run"}),
+    )
+    .unwrap();
+    assert!(legacy.description.contains("重新扫描"));
 }
 
 #[test]

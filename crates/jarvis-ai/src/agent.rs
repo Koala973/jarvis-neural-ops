@@ -246,12 +246,55 @@ fn finish_thinking(
 
 struct Turn<'a> {
     engine: &'a AiEngine,
+    history: &'a [AiChatMessage],
     truncated: bool,
     thinking: Vec<String>,
     cfg: &'a AiConfig,
     runtime: &'a dyn AiToolRuntime,
     answer: AiChatMessage,
     safe_caches: Vec<String>,
+    cleaner_scan_id: Option<String>,
+}
+
+fn previous_clean_scan(history: &[AiChatMessage], args: &Value) -> Option<String> {
+    use jarvis_protocol::{AiApprovalStatus, CleanDeleteMode, CleanExecuteRequest};
+    use std::collections::BTreeSet;
+
+    if args["mode"] != "recycle_bin" {
+        return None;
+    }
+    let selected = args["category_ids"]
+        .as_array()?
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<BTreeSet<_>>>()?;
+    // The UI rejects the permanent card before requesting its replacement.
+    // Only signed, local approval arguments can supply the missing scan ID.
+    for card in history.iter().rev().flat_map(|m| m.approvals.iter().rev()) {
+        if card.tool_name != "execute_clean"
+            || !matches!(
+                card.status,
+                AiApprovalStatus::Pending | AiApprovalStatus::Rejected
+            )
+        {
+            continue;
+        }
+        let Ok(previous) = serde_json::from_str::<CleanExecuteRequest>(&card.arguments_json) else {
+            continue;
+        };
+        if previous.mode == CleanDeleteMode::Permanent
+            && previous.extra_paths.is_empty()
+            && previous
+                .category_ids
+                .iter()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>()
+                == selected
+        {
+            return previous.scan_id;
+        }
+    }
+    None
 }
 
 fn safe_caches(data: &Value) -> Vec<String> {
@@ -288,6 +331,7 @@ impl Turn<'_> {
         };
         if name == "scan_cleaner" {
             self.safe_caches = safe_caches(&value);
+            self.cleaner_scan_id = value["scan_id"].as_str().map(str::to_owned);
         }
         let trace = AiToolTrace {
             tool_name: name.into(),
@@ -303,7 +347,7 @@ impl Turn<'_> {
         value
     }
 
-    fn tool(&mut self, name: &str, args: Value) -> String {
+    fn tool(&mut self, name: &str, mut args: Value) -> String {
         if tools::READS.iter().any(|(n, _)| *n == name) {
             let mut data = self.read(name);
             // Do not forward command lines, registry values or file paths.
@@ -331,6 +375,15 @@ impl Turn<'_> {
                 entries.truncate(16);
             }
             return clip(&soul::scrub_secrets(&data.to_string(), self.cfg), 6500);
+        }
+        if name == "execute_clean" && args.is_object() && args["scan_id"].is_null() {
+            if let Some(id) = self
+                .cleaner_scan_id
+                .clone()
+                .or_else(|| previous_clean_scan(self.history, &args))
+            {
+                args["scan_id"] = json!(id);
+            }
         }
         match tools::approval(name, args) {
             Ok(a) => {
@@ -539,11 +592,13 @@ impl AiEngine {
         let user = message(AiRole::User, prompt)?;
         let mut turn = Turn {
             engine: self,
+            history: &history,
             truncated: false,
             cfg: &cfg,
             runtime,
             answer: message(AiRole::Assistant, "")?,
             safe_caches: vec![],
+            cleaner_scan_id: None,
             thinking: vec![],
         };
         let mut system = soul::compose_system_prompt(&cfg);

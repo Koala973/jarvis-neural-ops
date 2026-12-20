@@ -223,10 +223,11 @@ export const CleanerPage: React.FC<CleanerPageProps> = ({
 
   React.useEffect(() => {
     setSelectedLargePaths([]);
-    setConfirmOpen(false);
   }, [largeResult, largeScanning]);
 
-  React.useEffect(() => setConfirmOpen(false), [scanResult, deleteMode, subTab]);
+  React.useLayoutEffect(() => {
+    setConfirmOpen(false);
+  }, [subTab, deleteMode, scanning, scanResult, selectedIds, largeScanning, largeResult, selectedLargePaths]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const extraSet = useMemo(
@@ -262,20 +263,26 @@ export const CleanerPage: React.FC<CleanerPageProps> = ({
   const selectedSummary = useMemo(() => {
     const cats =
       subTab === "categories" ? scanResult?.categories.filter((c) => c.total_bytes > 0 && selectedSet.has(c.id)) ?? [] : [];
-    const catBytes = cats.reduce((acc, c) => acc + c.total_bytes, 0);
-    const catFiles = cats.reduce((acc, c) => acc + c.file_count, 0);
     const extraEntries =
       subTab === "large" ? largeResult?.entries.filter((e) => extraSet.has(e.path)) ?? [] : [];
-    const extraBytes = extraEntries.reduce((acc, e) => acc + e.size_bytes, 0);
+    const request: CleanExecuteRequest = {
+      scan_id: subTab === "categories" ? (scanResult?.scan_id ?? null) : null,
+      category_ids: cats.map(c => c.id),
+      extra_paths: extraEntries.map(e => e.path),
+      mode: deleteMode,
+    };
     return {
+      request,
       cats,
       extraEntries,
       categoryCount: cats.length,
       extraCount: extraEntries.length,
-      totalFiles: catFiles + extraEntries.length,
-      totalBytes: catBytes + extraBytes,
+      totalFiles: cats.reduce((count, c) => count + c.file_count, extraEntries.length),
+      totalBytes: subTab === "categories"
+        ? cats.reduce((bytes, c) => bytes + c.total_bytes, 0)
+        : extraEntries.reduce((bytes, e) => bytes + e.size_bytes, 0),
     };
-  }, [extraSet, largeResult, scanResult, subTab, selectedSet]);
+  }, [deleteMode, extraSet, largeResult, scanResult, subTab, selectedSet]);
 
   const maxLargeBytes = useMemo(() => {
     if (!largeResult || largeResult.entries.length === 0) return 1;
@@ -294,12 +301,8 @@ export const CleanerPage: React.FC<CleanerPageProps> = ({
 
   const handleConfirmExecute = () => {
     setConfirmOpen(false);
-    if (!canExecute) return;
-    onExecuteClean({
-      category_ids: selectedSummary.cats.map(c => c.id),
-      extra_paths: selectedSummary.extraEntries.map(e => e.path),
-      mode: deleteMode,
-    });
+    if (!confirmOpen || !canExecute) return;
+    onExecuteClean(selectedSummary.request);
   };
 
   const canExecute =
@@ -856,7 +859,7 @@ export const CleanerPage: React.FC<CleanerPageProps> = ({
                 <AlertTriangle size={20} color="var(--jv-amber-ink)" />
               )}
               <strong style={{ fontSize: "16px", fontFamily: "var(--jv-display)", letterSpacing: "0.06em" }}>
-                清理前安全复核 · {MODE_LABELS[deleteMode].title}
+                确认{modeLabels[deleteMode].title}
               </strong>
             </div>
 
@@ -881,13 +884,11 @@ export const CleanerPage: React.FC<CleanerPageProps> = ({
             )}
 
             <div className="jv-kv-grid" style={{ padding: "10px 12px", background: "var(--jv-surface-muted)" }}>
-              <span className="jv-kv-k">执行模式</span>
-              <span className="jv-kv-v">{modeLabels[deleteMode].title}</span>
-              <span className="jv-kv-k">勾选分类数</span>
-              <span className="jv-kv-v">{selectedSummary.categoryCount} 项</span>
-              <span className="jv-kv-k">额外大文件</span>
-              <span className="jv-kv-v">{selectedSummary.extraCount} 个</span>
-              <span className="jv-kv-k">预计处理文件</span>
+              {subTab === "categories" && <>
+                <span className="jv-kv-k">勾选分类数</span>
+                <span className="jv-kv-v">{selectedSummary.categoryCount} 项</span>
+              </>}
+              <span className="jv-kv-k">{subTab === "large" ? "勾选大文件数" : "预计处理文件"}</span>
               <span className="jv-kv-v">{selectedSummary.totalFiles.toLocaleString()} 个</span>
               <span className="jv-kv-k">预计处理大小</span>
               <span className="jv-kv-v" style={{ color: "var(--jv-red-ink)", fontWeight: 700 }}>

@@ -80,6 +80,7 @@ impl Drop for Sandbox {
 
 fn request(mode: CleanDeleteMode, extra_paths: &[&Path]) -> CleanExecuteRequest {
     CleanExecuteRequest {
+        scan_id: None,
         category_ids: vec!["sample".to_owned()],
         extra_paths: extra_paths
             .iter()
@@ -87,6 +88,62 @@ fn request(mode: CleanDeleteMode, extra_paths: &[&Path]) -> CleanExecuteRequest 
             .collect(),
         mode,
     }
+}
+
+#[test]
+fn same_size_overwrite_with_restored_last_write_time_is_blocked() {
+    use crate::snapshot::FileStamp;
+    let sandbox = Sandbox::new();
+    let path = sandbox.file("cache/item", 4);
+    age_file(&path);
+    let initial = path.symlink_metadata().unwrap();
+    let stamp = FileStamp::read(&path, &initial).unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    fs::write(&path, b"next").unwrap();
+    File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(initial.modified().unwrap())
+        .unwrap();
+    let changed = path.symlink_metadata().unwrap();
+    assert_eq!(initial.len(), changed.len());
+    assert_eq!(initial.modified().unwrap(), changed.modified().unwrap());
+    let new_stamp = FileStamp::read(&path, &changed).unwrap();
+    assert!(new_stamp != stamp);
+    assert!(crate::executor::delete_by_handle(&path, &changed, Some(&stamp)).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"next");
+    assert!(crate::executor::delete_by_handle(&path, &changed, Some(&new_stamp)).is_ok());
+    assert!(!path.exists());
+}
+
+#[test]
+fn snapshot_rechecks_current_rule_and_metadata() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.dir("cache");
+    let original = sandbox.file("cache/original", 7);
+    let changed = sandbox.file("cache/changed", 4);
+    let scan = sandbox.engine(&[&root], 0).scan_all().unwrap();
+    let mut req = request(CleanDeleteMode::Permanent, &[]);
+    req.scan_id = Some(scan.scan_id);
+    let other = sandbox.dir("other");
+    assert_eq!(
+        sandbox
+            .engine(&[&other], 0)
+            .execute(&req)
+            .unwrap()
+            .total_deleted_files,
+        0
+    );
+    assert!(original.exists());
+    fs::write(&changed, b"updated").unwrap();
+    let result = sandbox.engine(&[&root], 0).execute(&req).unwrap();
+    assert_eq!(
+        (result.total_deleted_files, result.total_skipped_files),
+        (1, 1)
+    );
+    assert!(!original.exists());
+    assert!(changed.exists());
 }
 
 #[test]

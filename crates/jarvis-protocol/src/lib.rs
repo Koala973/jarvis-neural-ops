@@ -240,6 +240,8 @@ pub struct LargeFileScanResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CleanExecuteRequest {
+    #[serde(default)]
+    pub scan_id: Option<String>,
     pub category_ids: Vec<String>,
     pub extra_paths: Vec<String>,
     pub mode: CleanDeleteMode,
@@ -1184,6 +1186,19 @@ impl IpcResponseEnvelope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_request_accepts_legacy_and_snapshot_payloads() {
+        let mut payload = serde_json::json!({
+            "category_ids": ["cache"], "extra_paths": [], "mode": "dry_run"
+        });
+        let legacy: CleanExecuteRequest = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(legacy.scan_id, None);
+        payload["scan_id"] = serde_json::json!("scan-1");
+        let bound: CleanExecuteRequest = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(bound.scan_id.as_deref(), Some("scan-1"));
+        assert_eq!(serde_json::to_value(bound).unwrap(), payload);
+    }
 
     #[test]
     fn legacy_telemetry_defaults_to_missing_sensor_readings() {

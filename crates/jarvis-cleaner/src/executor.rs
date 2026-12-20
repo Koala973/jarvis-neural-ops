@@ -10,6 +10,7 @@ use jarvis_protocol::{
 
 use crate::rules::Rule;
 use crate::safety::{self, DirectoryGuard, PathIssue};
+use crate::snapshot::{FileStamp, Snapshot};
 use crate::CleanerError;
 
 const MAX_ERRORS_PER_OUTCOME: usize = 20;
@@ -28,6 +29,7 @@ impl Execution {
         path: &Path,
         metadata: Metadata,
         min_age_secs: u64,
+        expected: Option<&FileStamp>,
         outcome: &mut CleanCategoryOutcome,
     ) {
         let key = safety::path_key(path);
@@ -40,9 +42,9 @@ impl Execution {
         }
 
         let result = match self.mode {
-            CleanDeleteMode::DryRun => Ok(()),
-            CleanDeleteMode::Permanent => fs::remove_file(path),
-            CleanDeleteMode::RecycleBin => recycle_file(path),
+            CleanDeleteMode::DryRun => verify_snapshot(path, expected),
+            CleanDeleteMode::Permanent => delete_by_handle(path, &metadata, expected),
+            CleanDeleteMode::RecycleBin => recycle_checked(path, expected),
         };
         match result {
             Ok(()) => {
@@ -50,7 +52,7 @@ impl Execution {
                 outcome.deleted_files += 1;
                 outcome.freed_bytes = outcome.freed_bytes.saturating_add(metadata.len());
             }
-            Err(error) => record_issue(outcome, path, error.into()),
+            Err(issue) => record_issue(outcome, path, issue),
         }
     }
 
@@ -88,7 +90,7 @@ impl Execution {
                             Err(issue) => record_issue(outcome, &path, issue),
                         }
                     } else {
-                        self.clean_file(&path, metadata, min_age_secs, outcome);
+                        self.clean_file(&path, metadata, min_age_secs, None, outcome);
                     }
                 }
                 Some(Err(error)) => record_issue(outcome, &frame.path, error.into()),
@@ -132,7 +134,13 @@ impl Execution {
         }
     }
 
-    fn clean_path(&mut self, path: &Path, rule: Option<&Rule>, outcome: &mut CleanCategoryOutcome) {
+    fn clean_path(
+        &mut self,
+        path: &Path,
+        rule: Option<&Rule>,
+        expected: Option<&FileStamp>,
+        outcome: &mut CleanCategoryOutcome,
+    ) {
         let path = match safety::absolute_path(path) {
             Ok(path) => path,
             Err(error) => {
@@ -165,6 +173,11 @@ impl Execution {
             return;
         }
         let min_age_secs = rule.map_or(60, |rule| rule.min_age_secs);
+        // A scanned file can never authorize a replacement directory tree.
+        if expected.is_some() && (target.path != path || !target.metadata.is_file()) {
+            record_issue(outcome, &path, CleanerError::SnapshotMismatch.into());
+            return;
+        }
         if target.metadata.is_dir() {
             if rule.is_some_and(|rule| !rule.files_only) {
                 self.clean_tree(&target.path, min_age_secs, outcome);
@@ -176,7 +189,13 @@ impl Execution {
                 );
             }
         } else {
-            self.clean_file(&target.path, target.metadata.clone(), min_age_secs, outcome);
+            self.clean_file(
+                &target.path,
+                target.metadata.clone(),
+                min_age_secs,
+                expected,
+                outcome,
+            );
         }
     }
 }
@@ -220,7 +239,11 @@ fn record_issue(outcome: &mut CleanCategoryOutcome, path: &Path, issue: PathIssu
     }
 }
 
-pub(crate) fn execute(rules: &[Rule], req: &CleanExecuteRequest) -> CleanExecuteResult {
+pub(crate) fn execute(
+    rules: &[Rule],
+    req: &CleanExecuteRequest,
+    snapshot: Option<&Snapshot>,
+) -> CleanExecuteResult {
     let start = Instant::now();
     let mut seen_ids = HashSet::new();
     let selected: Vec<_> = req
@@ -258,13 +281,27 @@ pub(crate) fn execute(rules: &[Rule], req: &CleanExecuteRequest) -> CleanExecute
                 .iter()
                 .map(|path| safety::path_key(path))
                 .collect();
-            for path in &roots.paths {
-                if !path
-                    .ancestors()
-                    .skip(1)
-                    .any(|parent| root_keys.contains(&safety::path_key(parent)))
-                {
-                    run.clean_path(path, Some(rule), &mut outcome);
+            if let Some(snapshot) = snapshot {
+                // Intersect with the current rules in case an overlay has narrowed them.
+                for (path, stamp) in &snapshot[id] {
+                    if path
+                        .ancestors()
+                        .any(|p| root_keys.contains(&safety::path_key(p)))
+                    {
+                        run.clean_path(path, Some(rule), Some(stamp), &mut outcome);
+                    } else {
+                        record_issue(&mut outcome, path, CleanerError::SnapshotMismatch.into());
+                    }
+                }
+            } else {
+                for path in &roots.paths {
+                    if !path
+                        .ancestors()
+                        .skip(1)
+                        .any(|parent| root_keys.contains(&safety::path_key(parent)))
+                    {
+                        run.clean_path(path, Some(rule), None, &mut outcome);
+                    }
                 }
             }
         } else {
@@ -278,7 +315,7 @@ pub(crate) fn execute(rules: &[Rule], req: &CleanExecuteRequest) -> CleanExecute
     if !req.extra_paths.is_empty() {
         let mut outcome = empty_outcome(EXTRA_PATHS);
         for path in &req.extra_paths {
-            run.clean_path(Path::new(path), None, &mut outcome);
+            run.clean_path(Path::new(path), None, None, &mut outcome);
         }
         outcomes.push(outcome);
     }
@@ -296,8 +333,55 @@ pub(crate) fn execute(rules: &[Rule], req: &CleanExecuteRequest) -> CleanExecute
     }
 }
 
-#[cfg(windows)]
+fn verify_snapshot(path: &Path, expected: Option<&FileStamp>) -> Result<(), PathIssue> {
+    let current = safety::metadata(path)?;
+    if !current.is_file()
+        || expected.is_some_and(|stamp| FileStamp::read(path, &current).as_ref() != Some(stamp))
+    {
+        return Err(CleanerError::SnapshotMismatch.into());
+    }
+    Ok(())
+}
+
+pub(crate) fn delete_by_handle(
+    path: &Path,
+    metadata: &Metadata,
+    expected: Option<&FileStamp>,
+) -> Result<(), PathIssue> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
+    };
+    let file = safety::pin_for_delete(path)?;
+    let current = FileStamp::from_handle(&file, metadata).ok_or(CleanerError::SnapshotMismatch)?;
+    if expected.is_some_and(|stamp| *stamp != current) {
+        return Err(CleanerError::SnapshotMismatch.into());
+    }
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+    // SAFETY: the verified, non-reparse DELETE handle and disposition remain live
+    // until the API returns. No path is resolved again to perform the deletion.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            std::ptr::from_ref(&disposition).cast(),
+            std::mem::size_of_val(&disposition) as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    Ok(())
+}
+
 pub(crate) fn recycle_file(path: &Path) -> io::Result<()> {
+    recycle_checked(path, None).map_err(|issue| match issue {
+        PathIssue::Reparse(_) => io::Error::other("file is a reparse point"),
+        PathIssue::Error(error) => io::Error::other(error),
+    })
+}
+
+fn recycle_checked(path: &Path, expected: Option<&FileStamp>) -> Result<(), PathIssue> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::{
         SHFileOperationW, FOF_ALLOWUNDO, FOF_FILESONLY, FOF_NOCONFIRMATION, FOF_NOERRORUI,
@@ -311,12 +395,10 @@ pub(crate) fn recycle_file(path: &Path) -> io::Result<()> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "path too long for Windows Recycle Bin",
-        ));
+        )
+        .into());
     }
     source.extend([0, 0]);
-    if safety::is_reparse_point(path) {
-        return Err(io::Error::other("file is a reparse point"));
-    }
     // SAFETY: all optional handles and pointers are null, and pFrom points
     // to a live, double-NUL terminated list for this synchronous operation.
     let mut operation: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
@@ -329,24 +411,16 @@ pub(crate) fn recycle_file(path: &Path) -> io::Result<()> {
         | FOF_FILESONLY
         | FOF_NORECURSION
         | FOF_NO_CONNECTED_ELEMENTS) as u16;
+    verify_snapshot(path, expected)?;
     let status = unsafe { SHFileOperationW(&mut operation) };
     if status != 0 || operation.fAnyOperationsAborted != 0 {
         return Err(io::Error::other(format!(
             "Windows Recycle Bin operation failed or was aborted (0x{status:x})"
-        )));
+        ))
+        .into());
     }
     if path.try_exists()? {
-        return Err(io::Error::other(
-            "file remains after Windows Recycle Bin operation",
-        ));
+        return Err(io::Error::other("file remains after Windows Recycle Bin operation").into());
     }
     Ok(())
-}
-
-#[cfg(not(windows))]
-pub(crate) fn recycle_file(_: &Path) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "Windows Recycle Bin is unavailable",
-    ))
 }
