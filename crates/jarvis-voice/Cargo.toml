@@ -2,6 +2,7 @@
 name = "jarvis-voice"
 version.workspace = true
 edition.workspace = true
+license-file.workspace = true
 
 [dependencies]
 jarvis-protocol.workspace = true

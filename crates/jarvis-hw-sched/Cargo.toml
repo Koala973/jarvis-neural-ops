@@ -2,6 +2,7 @@
 name = "jarvis-hw-sched"
 version.workspace = true
 edition.workspace = true
+license-file.workspace = true
 
 [dependencies]
 jarvis-ledger.workspace = true

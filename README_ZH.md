@@ -3,7 +3,7 @@
 <p align="center"><a href="README.md">English</a> · <a href="README_ZH.md">简体中文</a></p>
 <p align="center">
   <a href="https://github.com/Koala973/jarvis-neural-ops/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-3978bc" alt="Release v0.1.0"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-368a63" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="MITNC-1.0 许可证"></a>
   <a href="https://github.com/Koala973/jarvis-neural-ops/actions/workflows/ci.yml"><img src="https://github.com/Koala973/jarvis-neural-ops/actions/workflows/ci.yml/badge.svg?branch=main&amp;label=Windows%20%26%20macOS" alt="CI Windows &amp; macOS"></a>
 </p>
 
