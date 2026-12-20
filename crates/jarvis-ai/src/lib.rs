@@ -26,6 +26,27 @@ pub enum AiError {
     Invalid(String),
 }
 
+/// Prefix used by `AiToolRuntime::execute_approved` when an in-flight action
+/// timed out or terminated ambiguously after dispatch, preventing blind replay.
+pub const UNCERTAIN_OUTCOME_PREFIX: &str = "[UNCERTAIN]";
+
+pub fn uncertain_error(message: impl Into<String>) -> String {
+    format!("{UNCERTAIN_OUTCOME_PREFIX} {}", message.into())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReconcileVerdict {
+    ConfirmedExecuted,
+    ConfirmedUnchanged,
+    StillUncertain,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReconcileOutcome {
+    pub verdict: ReconcileVerdict,
+    pub detail: String,
+}
+
 /// Result returned when an approved write action executes against real daemon engines.
 #[derive(Debug, Clone)]
 pub struct ToolExecutionOutcome {
@@ -41,17 +62,47 @@ pub trait AiToolRuntime: Send + Sync {
     /// `scan_cleaner`, `get_tuner_state`, `get_ledger`) and return a compact JSON summary.
     fn execute_readonly(&self, tool_name: &str) -> Result<String, String>;
 
+    /// Execute a read-only system probe with structured arguments (e.g. `inspect_settings_ui`
+    /// targeting a specific `process_name` or `title_contains`).
+    fn execute_readonly_with_args(
+        &self,
+        tool_name: &str,
+        _args: &serde_json::Value,
+    ) -> Result<String, String> {
+        self.execute_readonly(tool_name)
+    }
+
     /// Execute a mutating tool ONLY after explicit user approval.
     fn execute_approved(
         &self,
         tool_name: &str,
         arguments_json: &str,
     ) -> Result<ToolExecutionOutcome, String>;
+
+    /// Reconcile an interrupted or timed-out action against live read-only probes
+    /// instead of replaying a potentially non-idempotent mutation.
+    fn reconcile_uncertain(&self, _tool_name: &str, _arguments_json: &str) -> ReconcileOutcome {
+        ReconcileOutcome {
+            verdict: ReconcileVerdict::StillUncertain,
+            detail: "操作执行结果未知，请先通过探测核实当前状态，切勿盲目重复执行".into(),
+        }
+    }
+
+    /// Validate whether a pending approval card's bound target (e.g. HWND / PID / title)
+    /// is still alive and unmodified. Returning `Err(reason)` expires the card.
+    fn validate_pending_target(
+        &self,
+        _tool_name: &str,
+        _arguments_json: &str,
+    ) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub struct AiEngine {
     data_dir: PathBuf,
     progress: Arc<Mutex<LiveProgressState>>,
+    pub(crate) observations: Arc<Mutex<agent::ObservationCache>>,
 }
 
 #[derive(Default)]

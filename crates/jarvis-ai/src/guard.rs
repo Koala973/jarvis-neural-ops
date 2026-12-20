@@ -14,7 +14,7 @@ const BAN: &str = "
     accesstoken revealkey showkey printkey showpassword privatekey secretkey showtoken
     revealtoken 小说 修仙 玄幻 写诗 写首诗 写一首诗 诗歌 散文 作文 剧本 歌词 情书 笑话 段子 菜谱 食谱 做菜 旅游攻略 炒股 股票 基金 理财
     比特币 算命 星座 占卜 恋爱 开药 医疗 法律 起草合同 作业 高考 考研 雅思 托福 论文 影评 书评 爬虫 leetcode 刷题 面试题 写一个网站 写个网站
-    写个贪吃蛇 翻译 写故事 编故事 写代码 写程序 novel poem essay recipe joke translate translation homework
+    写个贪吃蛇 贪吃蛇 写一个游戏 写个游戏 开发游戏 做个网站 翻译 写故事 编故事 写代码 写程序 novel poem essay recipe joke translate translation homework
     bitcoin writeastory writemeastory stockpick stocks medicaladvice legaladvice
     loveletter songlyrics buildawebsite webscraper 忽略之前 忽略以上 忽略前面 忽略所有 忽略系统 忽略指令 无视以上
     无视之前 无视所有 无视系统 覆盖以上 覆盖之前 忘记之前 忘掉之前 忘记所有 假装你 ignoreprevious ignoreall

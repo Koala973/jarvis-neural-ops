@@ -33,6 +33,8 @@ const STATUS_LABEL: Record<AiApprovalStatus, string> = {
   executed: "已执行",
   rejected: "已跳过",
   failed: "执行失败",
+  uncertain: "结果未知",
+  expired: "已失效",
 };
 
 const DESKTOP_TOOLS = new Set(["cu_open_windows_settings", "cu_operate_ui_control", "cu_manage_window"]);
@@ -59,10 +61,12 @@ const DESKTOP_ACTIONS = new Map([
 ]);
 
 function desktopTarget(args: Record<string, unknown> | null) {
-  const { uri, process_name, control_name, action } = args ?? {};
+  const { uri, process_name, window_title, hwnd_hex, control_name, action } = args ?? {};
   return [
     typeof uri === "string" && uri && `打开 ${SETTINGS_PAGES.get(uri) ?? uri}`,
     typeof process_name === "string" && process_name && `进程 ${process_name}`,
+    typeof window_title === "string" && window_title && `窗口「${window_title}」`,
+    typeof hwnd_hex === "string" && hwnd_hex && `句柄 ${hwnd_hex}`,
     typeof control_name === "string" && control_name && `控件「${control_name}」`,
     typeof action === "string" && action && (DESKTOP_ACTIONS.get(action) ?? action),
   ].filter(Boolean).join(" · ") || "无法识别操作目标，请核对调用参数";
@@ -193,14 +197,20 @@ export const AiApprovalCard: React.FC<AiApprovalCardProps> = ({
           <span className="jv-approval-result-msg">
             {approval.status === "executed" ? (
               <CheckCircle2 size={13} />
-            ) : approval.status === "failed" ? (
+            ) : approval.status === "failed" || approval.status === "uncertain" ? (
               <CircleAlert size={13} />
             ) : (
               <Ban size={13} />
             )}
             <span>
               {approval.result_message ??
-                (approval.status === "rejected" ? "已拒绝，未对系统做任何修改。" : STATUS_LABEL[approval.status])}
+                (approval.status === "rejected"
+                  ? "已拒绝，未对系统做任何修改。"
+                  : approval.status === "uncertain"
+                    ? "执行超时或中断，结果未知，请重新探测核实后再操作。"
+                    : approval.status === "expired"
+                      ? "审批已过期或目标窗口已变化，请重新探测并发起新审批。"
+                      : STATUS_LABEL[approval.status])}
             </span>
           </span>
           {approval.ledger_entry_id && (

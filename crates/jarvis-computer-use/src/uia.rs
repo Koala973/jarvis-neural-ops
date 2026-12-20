@@ -1,7 +1,7 @@
 use crate::{
-    desktop, ComputerUseActionOutcome,
-    ComputerUseError::{self, ForbiddenTarget, Invalid, NotFound, Win32},
-    CuResult as Result, UiControlInfo, WindowUiSnapshot,
+    desktop, ActionVerification, ComputerUseActionOutcome,
+    ComputerUseError::{self, ForbiddenTarget, Invalid, NotFound, Uncertain, Win32},
+    ControlBinding, CuResult as Result, UiControlInfo, WindowBinding, WindowUiSnapshot,
 };
 use serde::Deserialize;
 use std::{
@@ -138,7 +138,7 @@ fn io_error(e: io::Error) -> ComputerUseError {
 
 // Drain stdout concurrently so a full pipe cannot stall the child. Bound both
 // time and bytes, including when a descendant inherits the output handle.
-fn run(command: &mut Command, limit: Duration) -> Result<Response> {
+fn run(command: &mut Command, limit: Duration, mutating: bool) -> Result<Response> {
     const MAX_BYTES: u64 = 1024 * 1024;
     let deadline = Instant::now() + limit;
     let mut child = command
@@ -158,7 +158,13 @@ fn run(command: &mut Command, limit: Duration) -> Result<Response> {
             .map(|_| bytes);
         let _ = tx.send(result);
     });
-    let timeout = || Win32("UI Automation 超时，操作结果未知".into());
+    let timeout = || {
+        if mutating {
+            Uncertain("UI Automation 超时，操作结果未知".into())
+        } else {
+            Win32("UI Automation 探测超时".into())
+        }
+    };
     let result = (|| {
         read.map_err(io_error)?;
         let bytes = rx
@@ -171,7 +177,11 @@ fn run(command: &mut Command, limit: Duration) -> Result<Response> {
         loop {
             if let Some(status) = child.try_wait().map_err(io_error)? {
                 if !status.success() {
-                    return Err(Win32("PowerShell 执行失败".into()));
+                    return Err(if mutating {
+                        Uncertain("PowerShell UI Automation 异常退出，操作结果未知".into())
+                    } else {
+                        Win32("PowerShell 执行失败".into())
+                    });
                 }
                 return parse(&bytes);
             }
@@ -224,17 +234,25 @@ pub(super) fn command(
 }
 
 pub(super) fn execute(cmd: &mut Command) -> Result<Response> {
-    run(cmd, Duration::from_secs(8))
+    run(cmd, Duration::from_secs(8), true)
+}
+
+fn execute_readonly(cmd: &mut Command) -> Result<Response> {
+    run(cmd, Duration::from_secs(8), false)
 }
 
 pub(super) fn inspect(process: &str, title: Option<&str>) -> Result<WindowUiSnapshot> {
     check_process(process, false)?;
     let w = desktop::find(process, title)?;
     let mut cmd = command(w.uia_hwnd as usize, w.info.pid, "", "", "inspect")?;
-    let Response::Controls { controls } = execute(&mut cmd)? else {
+    let Response::Controls { controls } = execute_readonly(&mut cmd)? else {
         return Err(Win32("控件列表无效".into()));
     };
     Ok(WindowUiSnapshot {
+        observation_id: crate::next_observation_id(),
+        observed_at_ms: crate::now_ms(),
+        hwnd_hex: w.info.hwnd_hex,
+        window_rect: w.info.rect,
         process_name: w.info.process_name,
         window_title: w.info.title,
         pid: w.info.pid,
@@ -242,19 +260,176 @@ pub(super) fn inspect(process: &str, title: Option<&str>) -> Result<WindowUiSnap
     })
 }
 
-pub(super) enum Title<'a> {
-    Contains(&'a str),
-    Exact(&'a str),
-}
-
 pub(super) fn operate(
     process: &str,
-    title: Option<Title<'_>>,
+    title_contains: Option<&str>,
+    name: &str,
+    ty: Option<&str>,
+    action: &str,
+) -> Result<ComputerUseActionOutcome> {
+    validate_operate_inputs(process, name, ty, action, None, None)?;
+    let w = desktop::find(process, title_contains)?;
+    let mut cmd = command(
+        w.uia_hwnd as usize,
+        w.info.pid,
+        name,
+        ty.unwrap_or_default(),
+        action,
+    )?;
+    let Response::Action {
+        before_state,
+        after_state,
+    } = execute(&mut cmd)?
+    else {
+        return Err(Win32("控件操作结果无效".into()));
+    };
+    Ok(evaluate_post_evidence(
+        action,
+        format!("{} / {}", w.info.process_name, name),
+        before_state,
+        after_state,
+    ))
+}
+
+pub(super) fn evaluate_post_evidence(
+    action: &str,
+    target: String,
+    before_state: Option<String>,
+    after_state: Option<String>,
+) -> ComputerUseActionOutcome {
+    match action {
+        "toggle" => match (&before_state, &after_state) {
+            (Some(b), Some(a)) if b != a => ComputerUseActionOutcome {
+                ok: true,
+                verification: ActionVerification::Verified,
+                target,
+                summary: format!("已切换控件状态并核验生效（{b} -> {a}）"),
+                evidence: Some(format!("toggle_state: {b} -> {a}")),
+                before_state,
+                after_state,
+            },
+            (_, Some(a)) if before_state.as_deref() == Some(a.as_str()) => {
+                ComputerUseActionOutcome {
+                    ok: false,
+                    verification: ActionVerification::Unchanged,
+                    target,
+                    summary: format!("已触发 toggle，但后置核验发现控件状态未变化（仍为 {a}）"),
+                    evidence: Some(format!("toggle_state unchanged: {a}")),
+                    before_state,
+                    after_state,
+                }
+            }
+            (None, Some(a)) => ComputerUseActionOutcome {
+                ok: true,
+                verification: ActionVerification::Verified,
+                target,
+                summary: format!("已切换控件状态并读取到当前状态 {a}"),
+                evidence: Some(format!("toggle_state: {a}")),
+                before_state,
+                after_state,
+            },
+            (_, None) => ComputerUseActionOutcome {
+                ok: false,
+                verification: ActionVerification::SubmittedUnverified,
+                target,
+                summary: "已触发 toggle，但未能读取到变更后的控件状态（未证实达成）".into(),
+                evidence: None,
+                before_state,
+                after_state,
+            },
+            _ => unreachable!(),
+        },
+        "select" => match after_state.as_deref() {
+            Some("True") => ComputerUseActionOutcome {
+                ok: true,
+                verification: ActionVerification::Verified,
+                target,
+                summary: "已选中目标项并核验生效 (IsSelected=True)".into(),
+                evidence: Some("is_selected: True".into()),
+                before_state,
+                after_state,
+            },
+            Some("False") => ComputerUseActionOutcome {
+                ok: false,
+                verification: ActionVerification::Unchanged,
+                target,
+                summary: "已触发 select，但后置核验发现目标项仍未被选中 (IsSelected=False)".into(),
+                evidence: Some("is_selected: False".into()),
+                before_state,
+                after_state,
+            },
+            _ => ComputerUseActionOutcome {
+                ok: true,
+                verification: ActionVerification::SubmittedUnverified,
+                target,
+                summary: "已提交 select 操作（视图已收起或无选择状态位，待二次探测确认）".into(),
+                evidence: None,
+                before_state,
+                after_state,
+            },
+        },
+        "focus" => {
+            let verified = after_state.as_deref() == Some("Focused");
+            ComputerUseActionOutcome {
+                ok: true,
+                verification: if verified {
+                    ActionVerification::Verified
+                } else {
+                    ActionVerification::SubmittedUnverified
+                },
+                target,
+                summary: if verified {
+                    "已聚焦目标控件并核验焦点生效".into()
+                } else {
+                    "已提交控件聚焦请求（待二次核实焦点状态）".into()
+                },
+                evidence: after_state.clone().map(|s| format!("focus_state: {s}")),
+                before_state,
+                after_state,
+            }
+        }
+        _ => {
+            let state_changed =
+                after_state.is_some() && before_state.is_some() && after_state != before_state;
+            ComputerUseActionOutcome {
+                ok: true,
+                verification: if state_changed {
+                    ActionVerification::Verified
+                } else {
+                    ActionVerification::SubmittedUnverified
+                },
+                target,
+                summary: if state_changed {
+                    format!(
+                        "已触发控件 {action} 并核验到状态变化（{} -> {}）",
+                        before_state.as_deref().unwrap_or("?"),
+                        after_state.as_deref().unwrap_or("?")
+                    )
+                } else {
+                    format!("已提交控件操作 {action}（按钮触发无直接状态位，需结合界面二次探测确认）")
+                },
+                evidence: state_changed.then(|| {
+                    format!(
+                        "state: {} -> {}",
+                        before_state.as_deref().unwrap_or("?"),
+                        after_state.as_deref().unwrap_or("?")
+                    )
+                }),
+                before_state,
+                after_state,
+            }
+        }
+    }
+}
+
+fn validate_operate_inputs(
+    process: &str,
     name: &str,
     ty: Option<&str>,
     action: &str,
     expected_state: Option<&str>,
-) -> Result<ComputerUseActionOutcome> {
+    automation_id: Option<&str>,
+) -> Result<()> {
     check_process(process, true)?;
     check_control(name)?;
     if !matches!(action, "invoke" | "toggle" | "select" | "focus") {
@@ -266,36 +441,61 @@ pub(super) fn operate(
     if expected_state.is_some_and(|s| !matches!(s, "On" | "Off" | "Indeterminate")) {
         return Err(Invalid("预期控件状态无效".into()));
     }
-    let (filter, exact) = match title {
-        Some(Title::Exact(s)) => {
-            if s.trim().is_empty()
-                || s.chars().any(char::is_control)
-                || s.encode_utf16().count() > 4095
-            {
-                return Err(Invalid("窗口标题无效".into()));
-            }
-            (Some(s), Some(s))
-        }
-        Some(Title::Contains(s)) => (Some(s), None),
-        None => (None, None),
+    if automation_id.is_some_and(|id| id.chars().any(char::is_control) || id.len() > 512) {
+        return Err(Invalid("控件 AutomationId 无效".into()));
+    }
+    Ok(())
+}
+
+
+
+pub(super) fn operate_bound(
+    process: &str,
+    name: &str,
+    action: &str,
+    binding: &ControlBinding,
+) -> Result<ComputerUseActionOutcome> {
+    validate_operate_inputs(
+        process,
+        name,
+        binding.control_type.as_deref(),
+        action,
+        binding.expected_state.as_deref(),
+        binding.automation_id.as_deref(),
+    )?;
+    let has_strict_window_lock = binding.hwnd_hex.is_some() || binding.pid.is_some();
+    let win_binding = WindowBinding {
+        observation_id: binding.observation_id,
+        hwnd_hex: binding.hwnd_hex.clone(),
+        pid: binding.pid,
+        window_title: binding.window_title.clone(),
     };
-    let w = desktop::find(process, filter)?;
+    let w = desktop::find_bound(process, &win_binding, has_strict_window_lock)?;
     let mut cmd = command(
         w.uia_hwnd as usize,
         w.info.pid,
         name,
-        ty.unwrap_or_default(),
+        binding.control_type.as_deref().unwrap_or_default(),
         action,
     )?;
-    if let Some(title) = exact {
-        if title != w.info.title {
-            return Err(ForbiddenTarget("窗口标题已变化，请重新探测并审批".into()));
-        }
+    if let Some(title) = binding.window_title.as_deref() {
         cmd.env("JARVIS_CU_FRAME", (w.hwnd as usize).to_string())
             .env("JARVIS_CU_TITLE", title);
     }
-    if let Some(state) = expected_state {
+    if let Some(id) = binding.automation_id.as_deref().filter(|s| !s.is_empty()) {
+        cmd.env("JARVIS_CU_AUTOMATION_ID", id);
+    }
+    if let Some(state) = binding.expected_state.as_deref() {
         cmd.env("JARVIS_CU_EXPECTED", state);
+    }
+    if let Some(selected) = binding.expected_selected {
+        cmd.env(
+            "JARVIS_CU_EXPECTED_SELECTED",
+            if selected { "True" } else { "False" },
+        );
+    }
+    if let Some([l, t, r, b]) = binding.expected_bounds {
+        cmd.env("JARVIS_CU_EXPECTED_BOUNDS", format!("{l},{t},{r},{b}"));
     }
     let Response::Action {
         before_state,
@@ -304,29 +504,38 @@ pub(super) fn operate(
     else {
         return Err(Win32("控件操作结果无效".into()));
     };
-    Ok(ComputerUseActionOutcome {
-        ok: true,
-        target: format!("{} / {}", w.info.process_name, name),
-        summary: format!("已执行控件操作 {action}"),
+    Ok(evaluate_post_evidence(
+        action,
+        format!("{} / {}", w.info.process_name, name),
         before_state,
         after_state,
-    })
+    ))
 }
 
 #[test]
 fn hard_timeout_stops_a_stalled_child() {
-    let mut cmd = Command::new(
-        desktop::windows_dir()
-            .unwrap()
-            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
-    );
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "[Threading.Thread]::Sleep(10000)",
-    ]);
+    let make_ps = || {
+        let mut cmd = Command::new(
+            desktop::windows_dir()
+                .unwrap()
+                .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        );
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[Threading.Thread]::Sleep(10000)",
+        ]);
+        cmd
+    };
     let start = Instant::now();
-    assert!(matches!(run(&mut cmd,Duration::from_millis(100)),Err(Win32(s)) if s.contains("超时")));
+    let mut mutating_cmd = make_ps();
+    assert!(
+        matches!(run(&mut mutating_cmd, Duration::from_millis(100), true), Err(Uncertain(s)) if s.contains("超时"))
+    );
+    let mut readonly_cmd = make_ps();
+    assert!(
+        matches!(run(&mut readonly_cmd, Duration::from_millis(100), false), Err(Win32(s)) if s.contains("超时"))
+    );
     assert!(start.elapsed() < Duration::from_secs(5));
 }

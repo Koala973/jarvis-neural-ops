@@ -208,7 +208,10 @@ impl Rule {
                 let mut prefix = PathBuf::new();
                 let mut remaining = Vec::new();
                 for component in path.components() {
-                    if !remaining.is_empty() || has_wildcard(component.as_os_str()) {
+                    if !remaining.is_empty()
+                        || (matches!(component, Component::Normal(_))
+                            && has_wildcard(component.as_os_str()))
+                    {
                         remaining.push(component);
                     } else {
                         prefix.push(component);

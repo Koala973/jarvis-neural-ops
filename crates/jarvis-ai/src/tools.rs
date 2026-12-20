@@ -4,6 +4,26 @@ use jarvis_protocol::{
     CleanRiskLevel::{self, *},
 };
 use serde_json::{json, Value};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const CU_APPROVAL_TTL_MS: u64 = 5 * 60 * 1000;
+pub const SYSTEM_APPROVAL_TTL_MS: u64 = 15 * 60 * 1000;
+
+pub(crate) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+const UI_READ_PROCESSES: [&str; 6] = [
+    "SystemSettings.exe",
+    "nvcplui.exe",
+    "RadeonSoftware.exe",
+    "control.exe",
+    "msconfig.exe",
+    "Taskmgr.exe",
+];
 
 pub const READS: [(&str, &str); 8] = [
     ("get_telemetry", "查看实时硬件状态"),
@@ -24,6 +44,36 @@ pub const READS: [(&str, &str); 8] = [
         "通过 Windows UI Automation 只读探测已打开的 Windows 设置或显卡控制面板控件",
     ),
 ];
+
+fn read_fields(name: &str) -> Value {
+    if name == "inspect_settings_ui" {
+        json!({
+            "process_name": {"type": "string", "enum": UI_READ_PROCESSES},
+            "title_contains": {"type": "string", "minLength": 1, "maxLength": 256}
+        })
+    } else {
+        json!({})
+    }
+}
+
+pub fn validate_read(name: &str, args: &Value) -> Result<(), AiError> {
+    if name != "inspect_settings_ui" || args.is_null() {
+        return Ok(());
+    }
+    let Some(obj) = args.as_object() else {
+        return Err(AiError::Invalid("inspect_settings_ui 参数必须为 JSON 对象".into()));
+    };
+    let fields = read_fields(name);
+    let schema = fields.as_object().unwrap();
+    if !obj.iter().all(|(k, v)| {
+        schema
+            .get(k)
+            .is_some_and(|field| v.is_null() || valid(field, v))
+    }) {
+        return Err(AiError::Invalid("inspect_settings_ui 的参数不符合白名单要求".into()));
+    }
+    Ok(())
+}
 
 struct Action {
     name: &'static str,
@@ -133,9 +183,15 @@ fn actions() -> Vec<Action> {
                     "msconfig.exe"
                 ]},
                 "control_name":id,
+                "observation_id":{"type":"integer","minimum":1,"maximum":u64::MAX},
+                "hwnd_hex":{"type":"string","minLength":2,"maxLength":32},
+                "pid":{"type":"integer","minimum":1,"maximum":u32::MAX},
                 "window_title":{"type":"string","minLength":1,"maxLength":4095},
                 "control_type":{"type":"string","enum":["CheckBox","Button","ComboBox","ListItem","RadioButton","TabItem","MenuItem","Slider","Custom"]},
+                "automation_id":{"type":"string","minLength":1,"maxLength":512},
                 "expected_state":{"type":"string","enum":["On","Off","Indeterminate"],"description":"使用探测到的 toggle_state，状态变化时中止"},
+                "expected_selected":flag,
+                "expected_bounds":{"type":"array","items":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX},"exactItems":4},
                 "action":{"type":"string","enum":["invoke","toggle","select","focus"]}
             }),
         },
@@ -146,20 +202,52 @@ fn actions() -> Vec<Action> {
             reversible: false,
             fields: json!({
                 "process_name":id,
+                "observation_id":{"type":"integer","minimum":1,"maximum":u64::MAX},
+                "hwnd_hex":{"type":"string","minLength":2,"maxLength":32},
+                "pid":{"type":"integer","minimum":1,"maximum":u32::MAX},
+                "window_title":{"type":"string","minLength":1,"maxLength":4095},
                 "action":{"type":"string","enum":["focus","minimize","maximize","restore","close_settings"]}
             }),
         },
     ]
 }
 
+fn internal_bound_field(name: &str, field: &str) -> bool {
+    match name {
+        "cu_operate_ui_control" => matches!(field, "pid" | "expected_selected" | "expected_bounds"),
+        "cu_manage_window" => field == "pid",
+        _ => false,
+    }
+}
+
 fn optional(name: &str, field: &str) -> bool {
-    (name == "execute_clean" && field == "scan_id")
-        || (name == "cu_operate_ui_control"
-            && matches!(field, "window_title" | "control_type" | "expected_state"))
+    match name {
+        "execute_clean" => field == "scan_id",
+        "inspect_settings_ui" => matches!(field, "process_name" | "title_contains"),
+        "cu_operate_ui_control" => matches!(
+            field,
+            "observation_id"
+                | "hwnd_hex"
+                | "pid"
+                | "window_title"
+                | "control_type"
+                | "automation_id"
+                | "expected_state"
+                | "expected_selected"
+                | "expected_bounds"
+        ),
+        "cu_manage_window" => {
+            matches!(field, "observation_id" | "hwnd_hex" | "pid" | "window_title")
+        }
+        _ => false,
+    }
 }
 
 pub fn schemas(anthropic: bool) -> Vec<Value> {
-    let make = |name: &str, description: &str, properties: Value| {
+    let make = |name: &str, description: &str, mut properties: Value| {
+        if let Some(obj) = properties.as_object_mut() {
+            obj.retain(|k, _| !internal_bound_field(name, k));
+        }
         let required: Vec<_> = properties
             .as_object()
             .unwrap()
@@ -175,7 +263,7 @@ pub fn schemas(anthropic: bool) -> Vec<Value> {
     };
     READS
         .iter()
-        .map(|(name, title)| make(name, title, json!({})))
+        .map(|(name, title)| make(name, title, read_fields(name)))
         .chain(
             actions()
                 .into_iter()
@@ -190,18 +278,30 @@ fn valid(field: &Value, value: &Value) -> bool {
     }
     match field["type"].as_str() {
         Some("string") => value.as_str().is_some_and(|s| {
+            let min = field["minLength"].as_u64().unwrap_or(1) as usize;
             !s.trim().is_empty()
+                && s.chars().count() >= min
                 && !s.chars().any(char::is_control)
                 && field["maxLength"]
                     .as_u64()
                     .is_none_or(|max| s.encode_utf16().count() <= max as usize)
         }),
         Some("boolean") => value.is_boolean(),
-        Some("integer") => value
-            .as_u64()
-            .is_some_and(|v| (1..=u32::MAX as u64).contains(&v)),
+        Some("integer") => {
+            if let Some(min_i) = field["minimum"].as_i64().filter(|&m| m < 0) {
+                let max_i = field["maximum"].as_i64().unwrap_or(i32::MAX as i64);
+                value.as_i64().is_some_and(|v| (min_i..=max_i).contains(&v))
+            } else {
+                let min_u = field["minimum"].as_u64().unwrap_or(1);
+                let max_u = field["maximum"].as_u64().unwrap_or(u32::MAX as u64);
+                value.as_u64().is_some_and(|v| (min_u..=max_u).contains(&v))
+            }
+        }
         Some("array") => value.as_array().is_some_and(|items| {
-            if field["maxItems"] == 0 {
+            if let Some(exact) = field["exactItems"].as_u64() {
+                items.len() == exact as usize
+                    && items.iter().all(|item| valid(&field["items"], item))
+            } else if field["maxItems"] == 0 {
                 items.is_empty()
             } else {
                 !items.is_empty() && items.iter().all(|item| valid(&field["items"], item))
@@ -340,6 +440,12 @@ pub fn approval(name: &str, mut args: Value) -> Result<AiPendingApproval, AiErro
     } else {
         format!("确认后执行「{}」。{impact}操作参数为 {args}", a.title)
     };
+    let created_at_ms = now_ms();
+    let ttl_ms = if name.starts_with("cu_") {
+        CU_APPROVAL_TTL_MS
+    } else {
+        SYSTEM_APPROVAL_TTL_MS
+    };
     Ok(AiPendingApproval {
         id: format!("apr_{}", agent::id()?),
         tool_name: name.into(),
@@ -351,6 +457,8 @@ pub fn approval(name: &str, mut args: Value) -> Result<AiPendingApproval, AiErro
         status: AiApprovalStatus::Pending,
         result_message: None,
         ledger_entry_id: None,
+        created_at_ms,
+        expires_at_ms: Some(created_at_ms.saturating_add(ttl_ms)),
     })
 }
 

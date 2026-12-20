@@ -55,12 +55,16 @@ pub(super) fn snapshot() -> DesktopSnapshot {
         .ok()
         .and_then(|d| serde_json::from_slice(&d).ok())
         .unwrap_or_else(|| DesktopSnapshot {
+            observation_id: 0,
+            observed_at_ms: 0,
             screen_width: 0,
             screen_height: 0,
             foreground_pid: 0,
             foreground_process: String::new(),
             windows: vec![],
         });
+    s.observation_id = next_observation_id();
+    s.observed_at_ms = now_ms();
     for w in &mut s.windows {
         w.automation_allowed = allowed(&w.process_name).is_ok()
     }
@@ -88,15 +92,40 @@ pub(super) fn manage(
     )?;
     Ok(ComputerUseActionOutcome {
         ok: true,
+        verification: ActionVerification::SubmittedUnverified,
         target: name.into(),
         summary: action.into(),
         before_state: None,
         after_state: None,
+        evidence: None,
     })
 }
-pub(super) enum Title<'a> {
-    Contains(&'a str),
-    Exact(&'a str),
+pub(super) fn manage_bound(
+    n: &str,
+    action: &str,
+    binding: &WindowBinding,
+) -> CuResult<ComputerUseActionOutcome> {
+    verify_alive(n, binding, false)?;
+    manage(n, binding.window_title.as_deref(), action)
+}
+pub(super) fn verify_alive(
+    n: &str,
+    binding: &WindowBinding,
+    _reject_minimized: bool,
+) -> CuResult<()> {
+    let name = allowed(n)?;
+    let snap = snapshot();
+    let found = snap.windows.iter().any(|w| {
+        w.process_name == name
+            && binding
+                .hwnd_hex
+                .as_deref()
+                .is_none_or(|h| w.hwnd_hex.eq_ignore_ascii_case(h))
+            && binding.pid.is_none_or(|pid| w.pid == pid)
+    });
+    found
+        .then_some(())
+        .ok_or_else(|| ComputerUseError::NotFound("目标窗口不存在或已关闭".into()))
 }
 pub(super) fn inspect(n: &str, title: Option<&str>) -> CuResult<WindowUiSnapshot> {
     let name = allowed(n)?;
@@ -110,23 +139,37 @@ pub(super) fn inspect(n: &str, title: Option<&str>) -> CuResult<WindowUiSnapshot
  }"#,
         &[name, title.unwrap_or("")],
     )?;
-    serde_json::from_slice(&data).map_err(|_| ComputerUseError::NotFound(name.into()))
+    let mut snap: WindowUiSnapshot =
+        serde_json::from_slice(&data).map_err(|_| ComputerUseError::NotFound(name.into()))?;
+    snap.observation_id = next_observation_id();
+    snap.observed_at_ms = now_ms();
+    Ok(snap)
 }
 pub(super) fn operate(
     n: &str,
-    t: Option<Title<'_>>,
+    _title_contains: Option<&str>,
     _: &str,
     _: Option<&str>,
     _: &str,
-    _: Option<&str>,
 ) -> CuResult<ComputerUseActionOutcome> {
     allowed(n)?;
-    if let Some(Title::Contains(s) | Title::Exact(s)) = t {
-        let _ = s;
-    }
     Err(ComputerUseError::ForbiddenTarget(
         "macOS 只允许窗口聚焦和最小化".into(),
     ))
+}
+pub(super) fn operate_bound(
+    n: &str,
+    control: &str,
+    action: &str,
+    binding: &ControlBinding,
+) -> CuResult<ComputerUseActionOutcome> {
+    operate(
+        n,
+        binding.window_title.as_deref(),
+        control,
+        binding.control_type.as_deref(),
+        action,
+    )
 }
 #[test]
 fn protected() {

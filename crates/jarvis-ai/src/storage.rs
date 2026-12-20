@@ -3,9 +3,10 @@ use jarvis_protocol::AiApprovalStatus::{self, *};
 #[cfg(windows)]
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::{
+    collections::{HashMap, HashSet},
     fs,
     io::{ErrorKind, Write},
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
 };
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
@@ -18,6 +19,34 @@ const HISTORY: &str = "ai_history.json";
 // Serialize read-modify-replace transactions even when the daemon reopens a directory.
 // Network and runtime calls always run outside this lock.
 static WRITER: Mutex<()> = Mutex::new(());
+static IN_FLIGHT_APPROVALS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+struct InFlightGuard(String);
+impl InFlightGuard {
+    fn acquire(id: &str) -> Result<Self, AiError> {
+        let mut set = IN_FLIGHT_APPROVALS.lock().unwrap_or_else(|e| e.into_inner());
+        if !set.insert(id.to_owned()) {
+            return Err(AiError::Invalid("审批正在执行中，不可重复提交".into()));
+        }
+        Ok(Self(id.to_owned()))
+    }
+}
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        IN_FLIGHT_APPROVALS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+fn is_in_flight(id: &str) -> bool {
+    IN_FLIGHT_APPROVALS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(id)
+}
 
 const KEY: &str = "ai_hmac.key";
 const SIGNATURE: &str = "ai_history.sig";
@@ -187,6 +216,7 @@ impl AiEngine {
         let engine = Self {
             data_dir: data_dir.to_owned(),
             progress: Default::default(),
+            observations: Default::default(),
         };
         let _guard = WRITER.lock().unwrap_or_else(|e| e.into_inner());
         for name in [CONFIG, HISTORY, SIGNATURE, KEY] {
@@ -322,6 +352,7 @@ impl AiEngine {
         })
     }
     pub fn clear_history(&self) -> Result<(), AiError> {
+        self.clear_observations();
         self.change(|history| {
             history.retain_mut(|m| {
                 m.approvals.retain(outstanding);
@@ -332,6 +363,131 @@ impl AiEngine {
             Ok(())
         })
     }
+
+    fn pending_expiry_reason(
+        a: &AiPendingApproval,
+        msg_timestamp_ms: u64,
+        now_ms: u64,
+        runtime: &dyn AiToolRuntime,
+    ) -> Option<String> {
+        let ttl_expired = if let Some(exp) = a.expires_at_ms {
+            now_ms > exp
+        } else if msg_timestamp_ms > 0 {
+            let ttl = if a.tool_name.starts_with("cu_") {
+                tools::CU_APPROVAL_TTL_MS
+            } else {
+                tools::SYSTEM_APPROVAL_TTL_MS
+            };
+            now_ms.saturating_sub(msg_timestamp_ms) > ttl
+        } else {
+            false
+        };
+        if ttl_expired {
+            return Some("审批卡已超过有效期，请重新探测当前状态并发起新审批。".into());
+        }
+        runtime
+            .validate_pending_target(&a.tool_name, &a.arguments_json)
+            .err()
+    }
+
+    /// Expire stale `Pending` approvals (TTL elapsed or target window/process drifted)
+    /// without touching disk when all pending approvals remain valid.
+    pub fn expire_stale_pending(&self, runtime: &dyn AiToolRuntime) -> Result<usize, AiError> {
+        let now = tools::now_ms();
+        let snapshot = self.get_history();
+        let mut expired_reasons: HashMap<String, String> = HashMap::new();
+        for m in &snapshot {
+            for a in &m.approvals {
+                if a.status == Pending && !is_in_flight(&a.id) {
+                    if let Some(reason) = Self::pending_expiry_reason(a, m.timestamp_ms, now, runtime)
+                    {
+                        expired_reasons.insert(a.id.clone(), reason);
+                    }
+                }
+            }
+        }
+        if expired_reasons.is_empty() {
+            return Ok(0);
+        }
+        let cfg = self.config()?;
+        self.change(|history| {
+            let mut count = 0;
+            for a in history.iter_mut().flat_map(|m| &mut m.approvals) {
+                if a.status == Pending && !is_in_flight(&a.id) {
+                    if let Some(reason) = expired_reasons.get(&a.id) {
+                        a.status = Expired;
+                        a.result_message = Some(soul::scrub_secrets(reason, &cfg));
+                        count += 1;
+                    }
+                }
+            }
+            Ok(count)
+        })
+    }
+
+    /// Called once on daemon startup:
+    /// 1) Reconciles any orphaned `Approved` items left over from an interrupted/crashed run
+    ///    into `Uncertain` (never blindly replaying non-idempotent operations).
+    /// 2) Invalidates any leftover `Pending` approvals from the previous daemon lifecycle (`Expired`).
+    pub fn reconcile_after_restart(&self, runtime: &dyn AiToolRuntime) -> Result<usize, AiError> {
+        self.clear_observations();
+        let snapshot = self.get_history();
+        let mut pending_ids = HashSet::new();
+        let mut orphaned_approved = Vec::new();
+        for a in snapshot.iter().flat_map(|m| &m.approvals) {
+            if is_in_flight(&a.id) {
+                continue;
+            }
+            match a.status {
+                Pending => {
+                    pending_ids.insert(a.id.clone());
+                }
+                Approved => {
+                    orphaned_approved.push((
+                        a.id.clone(),
+                        a.tool_name.clone(),
+                        a.arguments_json.clone(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        if pending_ids.is_empty() && orphaned_approved.is_empty() {
+            return Ok(0);
+        }
+        let mut reconciled_notes: HashMap<String, String> = HashMap::new();
+        for (id, tool, args) in orphaned_approved {
+            let rec = runtime.reconcile_uncertain(&tool, &args);
+            reconciled_notes.insert(
+                id,
+                format!("守护进程上次执行中途中断，禁止自动重放（对账核查：{}）", rec.detail),
+            );
+        }
+        let cfg = self.config()?;
+        self.change(|history| {
+            let mut changed = 0;
+            for a in history.iter_mut().flat_map(|m| &mut m.approvals) {
+                if is_in_flight(&a.id) {
+                    continue;
+                }
+                if a.status == Pending && pending_ids.contains(&a.id) {
+                    a.status = Expired;
+                    a.result_message = Some(
+                        "守护进程已重启，历史待确认审批已自动作废，请重新探测并发起。".into(),
+                    );
+                    changed += 1;
+                } else if a.status == Approved {
+                    if let Some(note) = reconciled_notes.get(&a.id) {
+                        a.status = Uncertain;
+                        a.result_message = Some(soul::scrub_secrets(note, &cfg));
+                        changed += 1;
+                    }
+                }
+            }
+            Ok(changed)
+        })
+    }
+
     fn transition(
         &self,
         id: &str,
@@ -358,6 +514,7 @@ impl AiEngine {
             Ok(a.clone())
         })
     }
+
     pub fn resolve_approval(
         &self,
         approval_id: &str,
@@ -373,14 +530,47 @@ impl AiEngine {
                 None,
             );
         }
+        let cfg = self.config()?;
+        let now = tools::now_ms();
+        let (candidate, msg_ts) = self
+            .get_history()
+            .into_iter()
+            .find_map(|m| {
+                let ts = m.timestamp_ms;
+                m.approvals
+                    .into_iter()
+                    .find(|a| a.id == approval_id)
+                    .map(|a| (a, ts))
+            })
+            .ok_or_else(|| AiError::ApprovalNotFound(approval_id.into()))?;
+        if candidate.status != Pending {
+            return Err(AiError::Invalid("审批已处理，不可重复执行".into()));
+        }
+        if let Some(reason) = Self::pending_expiry_reason(&candidate, msg_ts, now, runtime) {
+            return self.transition(
+                approval_id,
+                Pending,
+                Expired,
+                Some(soul::scrub_secrets(&reason, &cfg)),
+                None,
+            );
+        }
         // Persist the claim before invoking the daemon. Even a crash or a failed
         // final write cannot make a potentially completed operation replayable.
-        let cfg = self.config()?;
+        let _in_flight = InFlightGuard::acquire(approval_id)?;
         let a = self.transition(approval_id, Pending, Approved, None, None)?;
         let (status, message, ledger) =
             match runtime.execute_approved(&a.tool_name, &a.arguments_json) {
                 Ok(result) => (Executed, result.message, result.ledger_entry_id),
-                Err(err) => (Failed, err, None),
+                Err(err) => {
+                    if let Some(raw) = err.strip_prefix(UNCERTAIN_OUTCOME_PREFIX) {
+                        let rec = runtime.reconcile_uncertain(&a.tool_name, &a.arguments_json);
+                        let combined = format!("{}（对账核查：{}）", raw.trim(), rec.detail);
+                        (Uncertain, combined, None)
+                    } else {
+                        (Failed, err, None)
+                    }
+                }
             };
         self.transition(
             approval_id,

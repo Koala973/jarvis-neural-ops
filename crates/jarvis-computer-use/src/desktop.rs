@@ -1,12 +1,13 @@
 use crate::{
-    uia, ComputerUseActionOutcome,
+    uia, ActionVerification, ComputerUseActionOutcome,
     ComputerUseError::{self, ForbiddenTarget, Invalid, NotFound},
-    CuResult as Result, DesktopSnapshot, DesktopWindowInfo,
+    CuResult as Result, DesktopSnapshot, DesktopWindowInfo, WindowBinding,
 };
 use std::{
     os::windows::io::{FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     ptr::null_mut,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, RECT},
@@ -366,12 +367,28 @@ pub(super) fn snapshot() -> DesktopSnapshot {
         (fg_pid, fg_proc)
     };
     DesktopSnapshot {
+        observation_id: crate::next_observation_id(),
+        observed_at_ms: crate::now_ms(),
         screen_width: unsafe { GetSystemMetrics(SM_CXSCREEN) },
         screen_height: unsafe { GetSystemMetrics(SM_CYSCREEN) },
         foreground_pid,
         foreground_process,
         windows: list,
     }
+}
+
+fn validate_live_ownership(window: &Window, process: &str) -> Result<()> {
+    if uia::allowed(process, false) && !window.trusted_image {
+        return Err(ForbiddenTarget("应用安装路径不可信".into()));
+    }
+    if owner(window.hwnd) != window.frame_pid
+        || owner(window.uia_hwnd) != window.info.pid
+        || (window.uia_hwnd != window.hwnd
+            && unsafe { GetAncestor(window.uia_hwnd, GA_ROOT) } != window.hwnd)
+    {
+        return Err(NotFound("窗口已变化".into()));
+    }
+    Ok(())
 }
 
 pub(super) fn find(process: &str, title: Option<&str>) -> Result<Window> {
@@ -386,22 +403,100 @@ pub(super) fn find(process: &str, title: Option<&str>) -> Result<Window> {
     if candidates.next().is_some() {
         return Err(Invalid("匹配多个窗口，请指定唯一窗口标题".into()));
     }
-    if uia::allowed(process, false) && !window.trusted_image {
-        return Err(ForbiddenTarget("应用安装路径不可信".into()));
+    validate_live_ownership(&window, process)?;
+    Ok(window)
+}
+
+pub(super) fn find_bound(
+    process: &str,
+    binding: &WindowBinding,
+    reject_minimized: bool,
+) -> Result<Window> {
+    if let Some(title) = binding.window_title.as_deref() {
+        if title.trim().is_empty()
+            || title.chars().any(char::is_control)
+            || title.encode_utf16().count() > 4095
+        {
+            return Err(Invalid("窗口标题无效".into()));
+        }
     }
-    if owner(window.hwnd) != window.frame_pid
-        || owner(window.uia_hwnd) != window.info.pid
-        || (window.uia_hwnd != window.hwnd
-            && unsafe { GetAncestor(window.uia_hwnd, GA_ROOT) } != window.hwnd)
-    {
-        return Err(NotFound("窗口已变化".into()));
+    let window = if let Some(hwnd_hex) = binding.hwnd_hex.as_deref() {
+        let valid_hex = hwnd_hex
+            .strip_prefix("0x")
+            .or_else(|| hwnd_hex.strip_prefix("0X"))
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_hexdigit()));
+        if !valid_hex {
+            return Err(Invalid("窗口句柄格式无效".into()));
+        }
+        let found = windows(unsafe { GetForegroundWindow() })?
+            .find(|w| w.info.hwnd_hex.eq_ignore_ascii_case(hwnd_hex))
+            .ok_or_else(|| NotFound("原观测窗口已关闭或不可见，请重新探测".into()))?;
+        if !found.info.process_name.eq_ignore_ascii_case(process) {
+            return Err(ForbiddenTarget("窗口句柄所属进程已变化，请重新探测".into()));
+        }
+        validate_live_ownership(&found, process)?;
+        found
+    } else {
+        find(process, binding.window_title.as_deref())?
+    };
+    if let Some(expected_pid) = binding.pid {
+        if window.info.pid != expected_pid {
+            return Err(Invalid("目标窗口进程 PID 已变化，请重新探测并审批".into()));
+        }
+    }
+    if let Some(expected_title) = binding.window_title.as_deref() {
+        if window.info.title != expected_title {
+            return Err(ForbiddenTarget(
+                "窗口标题已变化，请重新探测并审批".into(),
+            ));
+        }
+    }
+    if reject_minimized && window.info.is_minimized {
+        return Err(Invalid("目标窗口已最小化，请先还原并重新探测控件".into()));
     }
     Ok(window)
 }
 
+const PROTECTED_PROCESSES: &[&str] = &[
+    "explorer.exe",
+    "dwm.exe",
+    "csrss.exe",
+    "winlogon.exe",
+    "Cindy.exe",
+    "agy.exe",
+    "Antigravity.exe",
+    "orca.exe",
+    "codex.exe",
+    "claude.exe",
+    "jarvis-daemon.exe",
+    "jarvis-ui.exe",
+];
+
+fn check_manage_process(process: &str, action: Option<&str>) -> Result<()> {
+    if process.trim().is_empty()
+        || process.contains(['/', '\\', ':', '\0'])
+        || PROTECTED_PROCESSES
+            .iter()
+            .any(|p| process.eq_ignore_ascii_case(p))
+        || (action == Some("close_settings") && !process.eq_ignore_ascii_case("SystemSettings.exe"))
+    {
+        return Err(ForbiddenTarget("禁止操作该窗口".into()));
+    }
+    Ok(())
+}
+
+pub(super) fn verify_alive(
+    process: &str,
+    binding: &WindowBinding,
+    reject_minimized: bool,
+) -> Result<()> {
+    check_manage_process(process, None)?;
+    find_bound(process, binding, reject_minimized).map(drop)
+}
+
 fn state(h: HWND, pid: u32) -> String {
     unsafe {
-        if owner(h) != pid {
+        if owner(h) != pid || IsWindowVisible(h) == 0 {
             "窗口已消失"
         } else if IsIconic(h) != 0 {
             "已最小化"
@@ -416,41 +511,20 @@ fn state(h: HWND, pid: u32) -> String {
     .into()
 }
 
-pub(super) fn manage(
-    process: &str,
-    title: Option<&str>,
-    action: &str,
-) -> Result<ComputerUseActionOutcome> {
-    const PROTECTED: &[&str] = &[
-        "explorer.exe",
-        "dwm.exe",
-        "csrss.exe",
-        "winlogon.exe",
-        "Cindy.exe",
-        "agy.exe",
-        "Antigravity.exe",
-        "orca.exe",
-        "codex.exe",
-        "claude.exe",
-        "jarvis-daemon.exe",
-        "jarvis-ui.exe",
-    ];
-    if process.trim().is_empty()
-        || process.contains(['/', '\\', ':', '\0'])
-        || PROTECTED.iter().any(|p| process.eq_ignore_ascii_case(p))
-        || (action == "close_settings" && !process.eq_ignore_ascii_case("SystemSettings.exe"))
-    {
-        return Err(ForbiddenTarget("禁止操作该窗口".into()));
+pub(super) fn window_action_verified(action: &str, after: &str) -> bool {
+    match action {
+        "focus" => after == "前台",
+        "minimize" => after == "已最小化",
+        "maximize" => after == "已最大化",
+        "restore" => matches!(after, "普通" | "前台"),
+        "close_settings" => after == "窗口已消失",
+        _ => false,
     }
-    if !matches!(
-        action,
-        "focus" | "minimize" | "maximize" | "restore" | "close_settings"
-    ) {
-        return Err(Invalid("不支持的窗口操作".into()));
-    }
-    let w = find(process, title)?;
+}
+
+fn execute_manage(w: Window, action: &str) -> Result<ComputerUseActionOutcome> {
     let h = w.hwnd;
-    let before_state = Some(state(h, w.frame_pid));
+    let before = state(h, w.frame_pid);
     if owner(h) != w.frame_pid || owner(w.uia_hwnd) != w.info.pid {
         return Err(NotFound("窗口已变化".into()));
     }
@@ -475,11 +549,67 @@ pub(super) fn manage(
     if result == 0 {
         return Err(ComputerUseError::Win32("Windows 未接受窗口操作".into()));
     }
+    let deadline = Instant::now() + Duration::from_millis(400);
+    let after = loop {
+        let cur = state(h, w.frame_pid);
+        if window_action_verified(action, &cur) || Instant::now() >= deadline {
+            break cur;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let verified = window_action_verified(action, &after);
+    let (ok, verification, summary) = if verified {
+        (
+            true,
+            ActionVerification::Verified,
+            format!("已完成窗口操作 {action} 并核验状态（{before} -> {after}）"),
+        )
+    } else {
+        (
+            false,
+            ActionVerification::Unchanged,
+            format!("已请求窗口操作 {action}，但后置核验发现状态未达预期（{before} -> {after}）"),
+        )
+    };
     Ok(ComputerUseActionOutcome {
-        ok: true,
+        ok,
+        verification,
         target: format!("{} {}", w.info.process_name, w.info.hwnd_hex),
-        summary: format!("已提交窗口操作 {action}"),
-        before_state,
-        after_state: Some(state(h, w.frame_pid)),
+        summary,
+        before_state: Some(before.clone()),
+        after_state: Some(after.clone()),
+        evidence: Some(format!("window_state: {before} -> {after}")),
     })
+}
+
+pub(super) fn manage(
+    process: &str,
+    title: Option<&str>,
+    action: &str,
+) -> Result<ComputerUseActionOutcome> {
+    check_manage_process(process, Some(action))?;
+    if !matches!(
+        action,
+        "focus" | "minimize" | "maximize" | "restore" | "close_settings"
+    ) {
+        return Err(Invalid("不支持的窗口操作".into()));
+    }
+    let w = find(process, title)?;
+    execute_manage(w, action)
+}
+
+pub(super) fn manage_bound(
+    process: &str,
+    action: &str,
+    binding: &WindowBinding,
+) -> Result<ComputerUseActionOutcome> {
+    check_manage_process(process, Some(action))?;
+    if !matches!(
+        action,
+        "focus" | "minimize" | "maximize" | "restore" | "close_settings"
+    ) {
+        return Err(Invalid("不支持的窗口操作".into()));
+    }
+    let w = find_bound(process, binding, false)?;
+    execute_manage(w, action)
 }

@@ -244,6 +244,360 @@ fn finish_thinking(
     answer.thinking_ms = Some(start.elapsed().as_millis() as u64);
 }
 
+pub const OBSERVATION_TTL_MS: u64 = 5 * 60 * 1000;
+
+#[derive(Debug, Clone)]
+pub(crate) struct CachedWindowObs {
+    pub hwnd_hex: String,
+    pub pid: u32,
+    pub process_name: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CachedDesktopObs {
+    pub observation_id: u64,
+    pub cached_at_ms: u64,
+    pub windows: Vec<CachedWindowObs>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CachedControlObs {
+    pub name: String,
+    pub control_type: String,
+    pub automation_id: String,
+    pub enabled: bool,
+    pub toggle_state: Option<String>,
+    pub is_selected: Option<bool>,
+    pub bounds: Option<[i32; 4]>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CachedUiObs {
+    pub observation_id: u64,
+    pub cached_at_ms: u64,
+    pub hwnd_hex: String,
+    pub pid: u32,
+    pub process_name: String,
+    pub window_title: String,
+    pub controls: Vec<CachedControlObs>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ObservationCache {
+    pub desktop: Option<CachedDesktopObs>,
+    pub ui_windows: Vec<CachedUiObs>,
+}
+
+fn parse_bounds(v: &Value) -> Option<[i32; 4]> {
+    let arr = v.as_array()?;
+    if arr.len() != 4 {
+        return None;
+    }
+    Some([
+        i32::try_from(arr[0].as_i64()?).ok()?,
+        i32::try_from(arr[1].as_i64()?).ok()?,
+        i32::try_from(arr[2].as_i64()?).ok()?,
+        i32::try_from(arr[3].as_i64()?).ok()?,
+    ])
+}
+
+impl AiEngine {
+    pub(crate) fn clear_observations(&self) {
+        *self
+            .observations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = ObservationCache::default();
+    }
+
+    fn record_desktop_observation(&self, value: &Value) {
+        let Some(items) = value["windows"].as_array() else {
+            return;
+        };
+        let windows = items
+            .iter()
+            .filter_map(|w| {
+                let process_name = w["process_name"].as_str()?.to_owned();
+                if process_name.trim().is_empty() {
+                    return None;
+                }
+                Some(CachedWindowObs {
+                    hwnd_hex: w["hwnd_hex"].as_str().unwrap_or_default().to_owned(),
+                    pid: w["pid"]
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .unwrap_or(0),
+                    process_name,
+                    title: w["title"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .collect();
+        let mut cache = self.observations.lock().unwrap_or_else(|e| e.into_inner());
+        cache.desktop = Some(CachedDesktopObs {
+            observation_id: value["observation_id"].as_u64().unwrap_or(0),
+            cached_at_ms: tools::now_ms(),
+            windows,
+        });
+    }
+
+    fn record_ui_observation(&self, value: &Value) {
+        let Some(process_name) = value["process_name"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+        else {
+            return;
+        };
+        let Some(items) = value["controls"].as_array() else {
+            return;
+        };
+        let controls = items
+            .iter()
+            .filter_map(|c| {
+                Some(CachedControlObs {
+                    name: c["name"].as_str()?.to_owned(),
+                    control_type: c["control_type"].as_str()?.to_owned(),
+                    automation_id: c["automation_id"].as_str().unwrap_or_default().to_owned(),
+                    enabled: c["enabled"].as_bool().unwrap_or(true),
+                    toggle_state: c["toggle_state"].as_str().map(str::to_owned),
+                    is_selected: c["is_selected"].as_bool(),
+                    bounds: parse_bounds(&c["bounds"]),
+                })
+            })
+            .collect();
+        let entry = CachedUiObs {
+            observation_id: value["observation_id"].as_u64().unwrap_or(0),
+            cached_at_ms: tools::now_ms(),
+            hwnd_hex: value["hwnd_hex"].as_str().unwrap_or_default().to_owned(),
+            pid: value["pid"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(0),
+            process_name: process_name.to_owned(),
+            window_title: value["window_title"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            controls,
+        };
+        let mut cache = self.observations.lock().unwrap_or_else(|e| e.into_inner());
+        cache.ui_windows.retain(|old| {
+            !(old.process_name.eq_ignore_ascii_case(&entry.process_name)
+                && old.hwnd_hex.eq_ignore_ascii_case(&entry.hwnd_hex)
+                && old.window_title == entry.window_title)
+        });
+        cache.ui_windows.push(entry);
+        if cache.ui_windows.len() > 16 {
+            let drain = cache.ui_windows.len() - 16;
+            cache.ui_windows.drain(..drain);
+        }
+    }
+
+    fn bind_computer_use_observation(&self, name: &str, args: &mut Value) -> Result<(), String> {
+        let now = tools::now_ms();
+        let cache = self.observations.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(obj) = args.as_object_mut() else {
+            return Err("参数必须为 JSON 对象".into());
+        };
+        match name {
+            "cu_operate_ui_control" => {
+                let proc_name = obj["process_name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let ctrl_name = obj["control_name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let act = obj["action"].as_str().unwrap_or_default().to_owned();
+                let req_obs = obj.get("observation_id").and_then(Value::as_u64);
+                let req_hwnd = obj
+                    .get("hwnd_hex")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let req_title = obj
+                    .get("window_title")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let req_type = obj
+                    .get("control_type")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let req_auto_id = obj
+                    .get("automation_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let req_state = obj
+                    .get("expected_state")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+
+                let snap = cache
+                    .ui_windows
+                    .iter()
+                    .rev()
+                    .find(|s| {
+                        now.saturating_sub(s.cached_at_ms) <= OBSERVATION_TTL_MS
+                            && s.process_name.eq_ignore_ascii_case(&proc_name)
+                            && req_obs.is_none_or(|id| s.observation_id == id)
+                            && req_hwnd
+                                .as_deref()
+                                .is_none_or(|h| s.hwnd_hex.eq_ignore_ascii_case(h))
+                            && req_title
+                                .as_deref()
+                                .is_none_or(|t| s.window_title == t)
+                    })
+                    .ok_or_else(|| {
+                        "拒绝生成审批卡：缺少前置控件探测快照（或快照已过期/不匹配），请先调用 inspect_settings_ui 获取最新控件状态后再发起操作。".to_string()
+                    })?;
+
+                let matched: Vec<_> = snap
+                    .controls
+                    .iter()
+                    .filter(|c| {
+                        c.name == ctrl_name
+                            && req_type
+                                .as_deref()
+                                .is_none_or(|t| c.control_type.eq_ignore_ascii_case(t))
+                            && req_auto_id
+                                .as_deref()
+                                .is_none_or(|id| c.automation_id == id)
+                    })
+                    .collect();
+                if matched.is_empty() {
+                    return Err("拒绝生成审批卡：最近一次 inspect_settings_ui 快照中未找到该控件，请重新探测目标窗口。".into());
+                }
+                if matched.len() > 1 {
+                    return Err("拒绝生成审批卡：探测快照中存在多个同名控件，请指定唯一的 control_type 或 automation_id。".into());
+                }
+                let ctrl = matched[0];
+                if !ctrl.enabled {
+                    return Err("拒绝生成审批卡：探测快照显示该控件处于禁用状态（disabled）。".into());
+                }
+                if act == "toggle" && ctrl.toggle_state.is_none() {
+                    return Err("拒绝生成审批卡：探测快照显示该控件没有 toggle_state，不支持 toggle 操作。".into());
+                }
+                if let Some(expected) = req_state.as_deref() {
+                    if ctrl.toggle_state.as_deref() != Some(expected) {
+                        return Err("拒绝生成审批卡：expected_state 与最近一次探测快照不一致，界面已变化，请重新调用 inspect_settings_ui。".into());
+                    }
+                }
+
+                if snap.observation_id > 0 {
+                    obj.insert("observation_id".into(), json!(snap.observation_id));
+                }
+                if snap.hwnd_hex.chars().count() >= 2 {
+                    obj.insert("hwnd_hex".into(), json!(snap.hwnd_hex));
+                }
+                if snap.pid > 0 {
+                    obj.insert("pid".into(), json!(snap.pid));
+                }
+                if !snap.window_title.trim().is_empty() {
+                    obj.insert("window_title".into(), json!(snap.window_title));
+                }
+                obj.insert("control_type".into(), json!(ctrl.control_type));
+                if !ctrl.automation_id.trim().is_empty() {
+                    obj.insert("automation_id".into(), json!(ctrl.automation_id));
+                }
+                if let Some(state) = &ctrl.toggle_state {
+                    obj.insert("expected_state".into(), json!(state));
+                }
+                if let Some(selected) = ctrl.is_selected {
+                    obj.insert("expected_selected".into(), json!(selected));
+                }
+                if let Some(bounds) = ctrl.bounds {
+                    obj.insert("expected_bounds".into(), json!(bounds));
+                }
+                Ok(())
+            }
+            "cu_manage_window" => {
+                let proc_name = obj["process_name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let req_obs = obj.get("observation_id").and_then(Value::as_u64);
+                let req_hwnd = obj
+                    .get("hwnd_hex")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let req_title = obj
+                    .get("window_title")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+
+                let mut candidates: Vec<(u64, String, u32, String)> = Vec::new();
+                if let Some(d) = cache
+                    .desktop
+                    .as_ref()
+                    .filter(|d| now.saturating_sub(d.cached_at_ms) <= OBSERVATION_TTL_MS)
+                {
+                    if req_obs.is_none_or(|id| d.observation_id == id) {
+                        for w in &d.windows {
+                            if w.process_name.eq_ignore_ascii_case(&proc_name)
+                                && req_hwnd
+                                    .as_deref()
+                                    .is_none_or(|h| w.hwnd_hex.eq_ignore_ascii_case(h))
+                                && req_title.as_deref().is_none_or(|t| w.title == t)
+                            {
+                                candidates.push((
+                                    d.observation_id,
+                                    w.hwnd_hex.clone(),
+                                    w.pid,
+                                    w.title.clone(),
+                                ));
+                            }
+                        }
+                    }
+                }
+                if candidates.is_empty() {
+                    for u in cache
+                        .ui_windows
+                        .iter()
+                        .rev()
+                        .filter(|u| now.saturating_sub(u.cached_at_ms) <= OBSERVATION_TTL_MS)
+                    {
+                        if u.process_name.eq_ignore_ascii_case(&proc_name)
+                            && req_obs.is_none_or(|id| u.observation_id == id)
+                            && req_hwnd
+                                .as_deref()
+                                .is_none_or(|h| u.hwnd_hex.eq_ignore_ascii_case(h))
+                            && req_title.as_deref().is_none_or(|t| u.window_title == t)
+                        {
+                            candidates.push((
+                                u.observation_id,
+                                u.hwnd_hex.clone(),
+                                u.pid,
+                                u.window_title.clone(),
+                            ));
+                            break;
+                        }
+                    }
+                }
+                if candidates.is_empty() {
+                    return Err("拒绝生成审批卡：缺少目标窗口的前置观测快照（或快照已过期），请先调用 inspect_desktop_windows 获取窗口状态后再发起操作。".into());
+                }
+                if candidates.len() > 1 {
+                    return Err("拒绝生成审批卡：观测快照中该进程存在多个窗口，请指定唯一的 hwnd_hex 或 window_title。".into());
+                }
+                let (obs_id, hwnd_hex, pid, title) = &candidates[0];
+                if *obs_id > 0 {
+                    obj.insert("observation_id".into(), json!(obs_id));
+                }
+                if hwnd_hex.chars().count() >= 2 {
+                    obj.insert("hwnd_hex".into(), json!(hwnd_hex));
+                }
+                if *pid > 0 {
+                    obj.insert("pid".into(), json!(pid));
+                }
+                if !title.trim().is_empty() {
+                    obj.insert("window_title".into(), json!(title));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 struct Turn<'a> {
     engine: &'a AiEngine,
     history: &'a [AiChatMessage],
@@ -274,7 +628,7 @@ fn previous_clean_scan(history: &[AiChatMessage], args: &Value) -> Option<String
         if card.tool_name != "execute_clean"
             || !matches!(
                 card.status,
-                AiApprovalStatus::Pending | AiApprovalStatus::Rejected
+                AiApprovalStatus::Pending | AiApprovalStatus::Rejected | AiApprovalStatus::Expired
             )
         {
             continue;
@@ -313,25 +667,47 @@ fn safe_caches(data: &Value) -> Vec<String> {
 }
 
 impl Turn<'_> {
-    fn read(&mut self, name: &str) -> Value {
+    fn read(&mut self, name: &str, args: &Value) -> Value {
         let start = Instant::now();
         let label = PROBE_LABELS
             .iter()
             .find(|(n, _)| *n == name)
             .map_or(name, |(_, label)| *label);
+        if let Err(err) = tools::validate_read(name, args) {
+            let value = json!({"error": err.to_string()});
+            let trace = AiToolTrace {
+                tool_name: name.into(),
+                summary: summary(name, &value, self.cfg),
+                duration_ms: start.elapsed().as_millis() as u64,
+                ok: false,
+            };
+            self.engine.update_progress(|p| {
+                p.active_tool = None;
+                p.tool_traces.push(trace.clone());
+            });
+            self.answer.tool_traces.push(trace);
+            return value;
+        }
         self.engine.update_progress(|p| {
             p.phase = format!("调用探针 · {label}");
             p.active_tool = Some(label.into());
         });
-        let result = self.runtime.execute_readonly(name);
+        let result = self.runtime.execute_readonly_with_args(name, args);
         let ok = result.is_ok();
         let value = match result {
             Ok(raw) => serde_json::from_str(&raw).unwrap_or(Value::String(raw)),
             Err(error) => json!({"error":error}),
         };
-        if name == "scan_cleaner" {
-            self.safe_caches = safe_caches(&value);
-            self.cleaner_scan_id = value["scan_id"].as_str().map(str::to_owned);
+        if ok {
+            match name {
+                "scan_cleaner" => {
+                    self.safe_caches = safe_caches(&value);
+                    self.cleaner_scan_id = value["scan_id"].as_str().map(str::to_owned);
+                }
+                "inspect_desktop_windows" => self.engine.record_desktop_observation(&value),
+                "inspect_settings_ui" => self.engine.record_ui_observation(&value),
+                _ => {}
+            }
         }
         let trace = AiToolTrace {
             tool_name: name.into(),
@@ -349,7 +725,7 @@ impl Turn<'_> {
 
     fn tool(&mut self, name: &str, mut args: Value) -> String {
         if tools::READS.iter().any(|(n, _)| *n == name) {
-            let mut data = self.read(name);
+            let mut data = self.read(name, &args);
             // Do not forward command lines, registry values or file paths.
             for (list, private) in [
                 ("startup_items", &["command", "location"][..]),
@@ -383,6 +759,14 @@ impl Turn<'_> {
                 .or_else(|| previous_clean_scan(self.history, &args))
             {
                 args["scan_id"] = json!(id);
+            }
+        }
+        if matches!(name, "cu_operate_ui_control" | "cu_manage_window") {
+            if let Err(e) = tools::validate(name, &args) {
+                return e.to_string();
+            }
+            if let Err(msg) = self.engine.bind_computer_use_observation(name, &mut args) {
+                return msg;
             }
         }
         match tools::approval(name, args) {
@@ -503,7 +887,7 @@ impl Turn<'_> {
                 _ => false,
             };
             if enabled && !self.answer.tool_traces.iter().any(|t| t.tool_name == name) {
-                self.read(name);
+                self.read(name, &json!({}));
             }
             if let Some(trace) = self.answer.tool_traces.iter().find(|t| t.tool_name == name) {
                 let status = if trace.ok { "" } else { "失败" };
@@ -603,7 +987,7 @@ impl AiEngine {
         };
         let mut system = soul::compose_system_prompt(&cfg);
         if include_system_context {
-            turn.read("get_telemetry");
+            turn.read("get_telemetry", &json!({}));
             system.push_str(&format!(
                 "\n实时硬件数据（仅供参考）：{}",
                 turn.answer.tool_traces[0].summary

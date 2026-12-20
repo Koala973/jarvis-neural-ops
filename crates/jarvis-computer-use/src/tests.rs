@@ -7,13 +7,16 @@ fn forbidden<T>(r: Result<T>) {
 
 #[test]
 fn desktop_is_bounded_and_foreground_first() {
-    let d = Engine::inspect_desktop();
-    assert!(d.screen_width > 0 && d.screen_height > 0);
-    assert!(d.windows.len() <= 40);
-    for (i, w) in d.windows.iter().enumerate() {
+    let d1 = Engine::inspect_desktop();
+    let d2 = Engine::inspect_desktop();
+    assert!(d1.observation_id >= 1 && d2.observation_id > d1.observation_id);
+    assert!(d1.observed_at_ms > 0 && d2.observed_at_ms >= d1.observed_at_ms);
+    assert!(d1.screen_width > 0 && d1.screen_height > 0);
+    assert!(d1.windows.len() <= 40);
+    for (i, w) in d1.windows.iter().enumerate() {
         assert!(!w.title.trim().is_empty());
         assert!(w.rect[2] > w.rect[0] && w.rect[3] > w.rect[1]);
-        assert!(!w.is_foreground || (i == 0 && w.pid == d.foreground_pid));
+        assert!(!w.is_foreground || (i == 0 && w.pid == d1.foreground_pid));
         assert!(!w.automation_allowed || uia::allowed(&w.process_name, true));
     }
 }
@@ -379,6 +382,19 @@ $window.Show()
         ));
     }
     let mut cmd = uia::command(h, pid, &controls[0].name, "CheckBox", "toggle").unwrap();
+    cmd.env("JARVIS_CU_AUTOMATION_ID", "wrong-auto-id");
+    assert!(matches!(uia::execute(&mut cmd), Err(ComputerUseError::NotFound(_))));
+    let mut cmd = uia::command(h, pid, &controls[0].name, "CheckBox", "toggle").unwrap();
+    if let Some([l, t, r, b]) = controls[0].bounds {
+        cmd.env(
+            "JARVIS_CU_EXPECTED_BOUNDS",
+            format!("{},{t},{},{b}", l + 200, r + 200),
+        );
+        assert!(
+            matches!(uia::execute(&mut cmd), Err(ComputerUseError::Invalid(msg)) if msg.contains("状态已变化"))
+        );
+        cmd.env("JARVIS_CU_EXPECTED_BOUNDS", format!("{l},{t},{r},{b}"));
+    }
     cmd.env("JARVIS_CU_EXPECTED", "On");
     assert!(
         matches!(uia::execute(&mut cmd),Err(ComputerUseError::Invalid(msg)) if msg.contains("状态已变化"))
@@ -396,4 +412,109 @@ $window.Show()
     };
     assert_eq!(before_state.as_deref(), Some("Off"));
     assert_eq!(after_state.as_deref(), Some("On"));
+}
+
+#[test]
+fn deterministic_post_evidence_settings_matching_and_hwnd_locks() {
+    use super::{ActionVerification, ControlBinding, UiControlInfo, WindowBinding};
+
+    // 1) Toggle / Select / Invoke deterministic post-action verification
+    let ok_toggle = uia::evaluate_post_evidence(
+        "toggle",
+        "SystemSettings.exe / HAGS".into(),
+        Some("Off".into()),
+        Some("On".into()),
+    );
+    assert!(ok_toggle.ok && ok_toggle.verification == ActionVerification::Verified);
+    assert!(ok_toggle.evidence.as_deref().unwrap().contains("Off -> On"));
+
+    let stuck_toggle = uia::evaluate_post_evidence(
+        "toggle",
+        "SystemSettings.exe / HAGS".into(),
+        Some("Off".into()),
+        Some("Off".into()),
+    );
+    assert!(!stuck_toggle.ok && stuck_toggle.verification == ActionVerification::Unchanged);
+
+    let unknown_toggle = uia::evaluate_post_evidence(
+        "toggle",
+        "SystemSettings.exe / HAGS".into(),
+        Some("Off".into()),
+        None,
+    );
+    assert!(
+        !unknown_toggle.ok && unknown_toggle.verification == ActionVerification::SubmittedUnverified
+    );
+
+    let ok_select = uia::evaluate_post_evidence(
+        "select",
+        "nvcplui.exe / 最高性能优先".into(),
+        Some("False".into()),
+        Some("True".into()),
+    );
+    assert!(ok_select.ok && ok_select.verification == ActionVerification::Verified);
+
+    let stuck_select = uia::evaluate_post_evidence(
+        "select",
+        "nvcplui.exe / 最高性能优先".into(),
+        Some("False".into()),
+        Some("False".into()),
+    );
+    assert!(!stuck_select.ok && stuck_select.verification == ActionVerification::Unchanged);
+
+    let button_invoke =
+        uia::evaluate_post_evidence("invoke", "control.exe / 应用".into(), None, None);
+    assert!(button_invoke.ok && button_invoke.verification == ActionVerification::SubmittedUnverified);
+
+    // 2) Settings page deterministic evidence matching for all 12 allowlisted URIs
+    for &(uri, _) in Engine::allowed_settings_uris() {
+        let kws = settings::page_keywords(uri);
+        assert!(!kws.is_empty(), "missing keywords for {uri}");
+        let sample = UiControlInfo {
+            name: format!("设置项 · {}", kws[0]),
+            control_type: "CheckBox".into(),
+            automation_id: "toggle_1".into(),
+            enabled: true,
+            toggle_state: Some("On".into()),
+            is_selected: None,
+            bounds: Some([10, 10, 100, 40]),
+        };
+        assert!(
+            settings::match_page_evidence(uri, "设置", std::slice::from_ref(&sample)).is_some(),
+            "expected match for {uri}"
+        );
+        assert!(settings::match_page_evidence(uri, "无关主页", &[]).is_none());
+    }
+
+    // 3) Window state verification & HWND format / missing-handle lock rejection
+    assert!(desktop::window_action_verified("minimize", "已最小化"));
+    assert!(!desktop::window_action_verified("minimize", "普通"));
+    assert!(desktop::window_action_verified("close_settings", "窗口已消失"));
+    assert!(matches!(
+        Engine::verify_window_alive(
+            "SystemSettings.exe",
+            &WindowBinding {
+                hwnd_hex: Some("not-hex".into()),
+                ..Default::default()
+            },
+            true
+        ),
+        Err(ComputerUseError::Invalid(_))
+    ));
+    assert!(matches!(
+        Engine::operate_ui_control_bound(
+            "SystemSettings.exe",
+            "游戏模式",
+            "toggle",
+            &ControlBinding {
+                hwnd_hex: Some("0xDEADBEEF".into()),
+                pid: Some(999_999),
+                window_title: Some("设置".into()),
+                control_type: Some("CheckBox".into()),
+                expected_state: Some("Off".into()),
+                ..Default::default()
+            }
+        ),
+        Err(ComputerUseError::NotFound(_) | ComputerUseError::Win32(_))
+    ));
 }

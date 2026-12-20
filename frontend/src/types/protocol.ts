@@ -351,7 +351,14 @@ export type AiProviderKind = "open_ai_compatible" | "anthropic" | "minimax";
 export type VoiceSttMode = "cloud_api" | "local_command" | "browser_speech";
 export type VoiceTtsMode = "cloud_api" | "local_sapi" | "browser_speech";
 export type AiRole = "user" | "assistant" | "system";
-export type AiApprovalStatus = "pending" | "approved" | "rejected" | "executed" | "failed";
+export type AiApprovalStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "executed"
+  | "failed"
+  | "uncertain"
+  | "expired";
 
 export interface AiConfig {
   provider: AiProviderKind;
@@ -390,6 +397,8 @@ export interface AiPendingApproval {
   status: AiApprovalStatus;
   result_message: string | null;
   ledger_entry_id: string | null;
+  created_at_ms?: number;
+  expires_at_ms?: number | null;
 }
 
 export interface AiChatMessage {

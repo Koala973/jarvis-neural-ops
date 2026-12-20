@@ -461,6 +461,13 @@ export function usePhase3Ops(deps: Phase3Deps): Phase3Ops {
           soundEngine.playComplete();
           notify(updated.result_message ?? "已执行并写入安全账本");
           onSystemChanged();
+        } else if (updated.status === "uncertain") {
+          soundEngine.playAlert();
+          notify(updated.result_message ?? "操作结果未知，请先探测核实后再决定是否重试");
+          onSystemChanged();
+        } else if (updated.status === "expired") {
+          soundEngine.playAlert();
+          notify(updated.result_message ?? "该审批已失效，请重新探测并发起");
         } else if (updated.status === "failed") {
           soundEngine.playAlert();
           notify(updated.result_message ?? "执行失败");

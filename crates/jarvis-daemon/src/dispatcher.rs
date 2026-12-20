@@ -8,10 +8,16 @@ use std::{
     time::Instant,
 };
 
-use jarvis_ai::{AiEngine, AiToolRuntime, ToolExecutionOutcome};
+use jarvis_ai::{
+    uncertain_error, AiEngine, AiToolRuntime, ReconcileOutcome, ReconcileVerdict,
+    ToolExecutionOutcome,
+};
 use jarvis_audit::AuditEngine;
 use jarvis_cleaner::CleanerEngine;
-use jarvis_computer_use::ComputerUseEngine;
+use jarvis_computer_use::{
+    ActionVerification, ComputerUseActionOutcome, ComputerUseEngine, ComputerUseError,
+    ControlBinding, WindowBinding,
+};
 use jarvis_crash::CrashEngine;
 use jarvis_gamer::GameOrchestrator;
 use jarvis_hw_sched::rollback_hw_entry;
@@ -22,9 +28,9 @@ use jarvis_platform_win::{
     user_launch,
 };
 use jarvis_protocol::{
-    CleanDeleteMode, CleanExecuteRequest, CleanExecuteResult, CoreActivityState, DaemonRequest,
-    DaemonResponse, DaemonStatus, IpcRequestEnvelope, IpcResponseEnvelope, JarvisConfig,
-    LedgerCategory, LedgerEntry, ScenePresetId, PROTOCOL_VERSION,
+    AuditSeverity, CleanDeleteMode, CleanExecuteRequest, CleanExecuteResult, CoreActivityState,
+    DaemonRequest, DaemonResponse, DaemonStatus, IpcRequestEnvelope, IpcResponseEnvelope,
+    JarvisConfig, LedgerCategory, LedgerEntry, ScenePresetId, PROTOCOL_VERSION,
 };
 use jarvis_tuner::TunerEngine;
 use jarvis_voice::VoiceEngine;
@@ -70,7 +76,7 @@ impl Dispatcher {
             || ledger
                 .run_crash_recovery(|entry| rollback_via_engines(&tuner, &gamer, entry))
                 .is_ok_and(|report| report.failed_count == 0);
-        Ok(Self {
+        let dispatcher = Self {
             store,
             ledger,
             tuner,
@@ -85,7 +91,9 @@ impl Dispatcher {
             started: Instant::now(),
             pipe_name,
             isolated,
-        })
+        };
+        let _ = dispatcher.ai.reconcile_after_restart(&dispatcher);
+        Ok(dispatcher)
     }
 
     pub fn mark_clean_shutdown(&self) {
@@ -352,7 +360,10 @@ impl Dispatcher {
             DaemonRequest::TestAiConnection => {
                 DaemonResponse::AiTest(self.ai.test_connection()?)
             }
-            DaemonRequest::GetAiHistory => DaemonResponse::AiHistory(self.ai.get_history()),
+            DaemonRequest::GetAiHistory => {
+                let _ = self.ai.expire_stale_pending(self);
+                DaemonResponse::AiHistory(self.ai.get_history())
+            }
             DaemonRequest::GetAiProgress => DaemonResponse::AiProgress(self.ai.live_progress()),
             DaemonRequest::ClearAiHistory => {
                 self.ai.clear_history()?;
@@ -709,6 +720,150 @@ fn rollback_via_engines(
     }
 }
 
+fn opt_str_field(args: &serde_json::Value, key: &str) -> Result<Option<String>, String> {
+    match args.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(v) => v
+            .as_str()
+            .map(|s| Some(s.to_owned()))
+            .ok_or_else(|| format!("invalid {key}")),
+    }
+}
+
+fn parse_window_binding(args: &serde_json::Value) -> Result<WindowBinding, String> {
+    let observation_id = match args.get("observation_id") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(v.as_u64().ok_or_else(|| "invalid observation_id".to_string())?),
+    };
+    let pid = match args.get("pid") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(
+            v.as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|&n| n > 0)
+                .ok_or_else(|| "invalid pid".to_string())?,
+        ),
+    };
+    Ok(WindowBinding {
+        observation_id,
+        hwnd_hex: opt_str_field(args, "hwnd_hex")?,
+        pid,
+        window_title: opt_str_field(args, "window_title")?,
+    })
+}
+
+fn parse_control_binding(args: &serde_json::Value) -> Result<ControlBinding, String> {
+    let win = parse_window_binding(args)?;
+    let expected_selected = match args.get("expected_selected") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(
+            v.as_bool()
+                .ok_or_else(|| "invalid expected_selected".to_string())?,
+        ),
+    };
+    let expected_bounds = match args.get("expected_bounds") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => {
+            let arr = v
+                .as_array()
+                .filter(|a| a.len() == 4)
+                .ok_or_else(|| "invalid expected_bounds".to_string())?;
+            let mut rect = [0i32; 4];
+            for (i, item) in arr.iter().enumerate() {
+                rect[i] = item
+                    .as_i64()
+                    .and_then(|n| i32::try_from(n).ok())
+                    .ok_or_else(|| "invalid expected_bounds coordinate".to_string())?;
+            }
+            Some(rect)
+        }
+    };
+    Ok(ControlBinding {
+        observation_id: win.observation_id,
+        hwnd_hex: win.hwnd_hex,
+        pid: win.pid,
+        window_title: win.window_title,
+        control_type: opt_str_field(args, "control_type")?,
+        automation_id: opt_str_field(args, "automation_id")?,
+        expected_state: opt_str_field(args, "expected_state")?,
+        expected_selected,
+        expected_bounds,
+    })
+}
+
+impl Dispatcher {
+    fn finish_computer_use(
+        &self,
+        title: String,
+        result: Result<ComputerUseActionOutcome, ComputerUseError>,
+    ) -> Result<ToolExecutionOutcome, String> {
+        let res = match result {
+            Ok(outcome) => outcome,
+            Err(ComputerUseError::Uncertain(msg)) => return Err(uncertain_error(msg)),
+            Err(err) => return Err(err.to_string()),
+        };
+        if !res.ok {
+            if res.verification == ActionVerification::SubmittedUnverified {
+                return Err(uncertain_error(res.summary));
+            }
+            return Err(format!("后置证据核验未通过：{}", res.summary));
+        }
+        let badge = match res.verification {
+            ActionVerification::Verified => "[后置核验已证实]",
+            ActionVerification::SubmittedUnverified => "[已提交·待二次探测核实]",
+            ActionVerification::Unchanged => "[状态未变化]",
+        };
+        let message = format!("{badge} {}", res.summary);
+        let applied_value = match (&res.after_state, &res.evidence) {
+            (Some(s), Some(ev)) if !s.contains(ev) => format!("{badge} {s} ({ev})"),
+            (Some(s), _) => format!("{badge} {s}"),
+            (None, Some(ev)) => format!("{badge} {} ({ev})", res.summary),
+            (None, None) => message.clone(),
+        };
+        let entry_id = self
+            .ledger
+            .record_applied(NewLedgerRecord {
+                checkpoint_id: None,
+                category: LedgerCategory::ComputerUse,
+                title,
+                target: res.target,
+                previous_value: res.before_state,
+                applied_value,
+                reversible: false,
+                auto_restore_on_crash: false,
+            })
+            .ok()
+            .map(|e| e.id);
+        Ok(ToolExecutionOutcome {
+            message,
+            ledger_entry_id: entry_id,
+        })
+    }
+
+    fn inspect_settings_ui_filtered(
+        process_name: Option<&str>,
+        title_contains: Option<&str>,
+    ) -> Result<String, String> {
+        if let Some(proc_name) = process_name {
+            let snap = ComputerUseEngine::inspect_window_controls(proc_name, title_contains)
+                .map_err(|e| e.to_string())?;
+            return serde_json::to_string(&snap).map_err(|e| e.to_string());
+        }
+        let mut last_err = "当前未检测到已打开的 Windows 设置或显卡控制面板窗口".to_string();
+        for proc_name in ComputerUseEngine::allowed_ui_processes() {
+            match ComputerUseEngine::inspect_window_controls(proc_name, title_contains) {
+                Ok(snap) => {
+                    return serde_json::to_string(&snap).map_err(|e| e.to_string());
+                }
+                Err(err) => {
+                    last_err = err.to_string();
+                }
+            }
+        }
+        Err(last_err)
+    }
+}
+
 impl AiToolRuntime for Dispatcher {
     fn execute_readonly(&self, tool_name: &str) -> Result<String, String> {
         match tool_name {
@@ -748,21 +903,305 @@ impl AiToolRuntime for Dispatcher {
                 let snap = ComputerUseEngine::inspect_desktop();
                 serde_json::to_string(&snap).map_err(|e| e.to_string())
             }
-            "inspect_settings_ui" => {
-                let mut last_err = "当前未检测到已打开的 Windows 设置或显卡控制面板窗口".to_string();
-                for proc_name in ComputerUseEngine::allowed_ui_processes() {
-                    match ComputerUseEngine::inspect_window_controls(proc_name, None) {
-                        Ok(snap) => {
-                            return serde_json::to_string(&snap).map_err(|e| e.to_string());
-                        }
-                        Err(err) => {
-                            last_err = err.to_string();
-                        }
+            "inspect_settings_ui" => Self::inspect_settings_ui_filtered(None, None),
+            other => Err(format!("unsupported read-only tool: {other}")),
+        }
+    }
+
+    fn execute_readonly_with_args(
+        &self,
+        tool_name: &str,
+        args: &serde_json::Value,
+    ) -> Result<String, String> {
+        if tool_name == "inspect_settings_ui" {
+            let proc_name = args
+                .get("process_name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty());
+            let title_contains = args
+                .get("title_contains")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty());
+            return Self::inspect_settings_ui_filtered(proc_name, title_contains);
+        }
+        self.execute_readonly(tool_name)
+    }
+
+    fn validate_pending_target(
+        &self,
+        tool_name: &str,
+        arguments_json: &str,
+    ) -> Result<(), String> {
+        let args: serde_json::Value =
+            serde_json::from_str(arguments_json).map_err(|_| "审批参数损坏，已自动作废".to_string())?;
+        match tool_name {
+            "cu_operate_ui_control" => {
+                let process_name = args["process_name"]
+                    .as_str()
+                    .ok_or_else(|| "审批参数缺少目标进程名".to_string())?;
+                let binding = parse_window_binding(&args)?;
+                if binding.hwnd_hex.is_none() || binding.pid.is_none() || binding.window_title.is_none() {
+                    return Err("审批卡缺少强制观察绑定快照，已自动作废，请重新调用 inspect_settings_ui。".into());
+                }
+                ComputerUseEngine::verify_window_alive(process_name, &binding, true).map_err(|e| {
+                    format!("目标窗口已关闭、最小化或状态已漂移（{e}），原审批已自动作废，请重新探测。")
+                })
+            }
+            "cu_manage_window" => {
+                let process_name = args["process_name"]
+                    .as_str()
+                    .ok_or_else(|| "审批参数缺少目标进程名".to_string())?;
+                let binding = parse_window_binding(&args)?;
+                if binding.hwnd_hex.is_none() || binding.pid.is_none() {
+                    return Err("审批卡缺少窗口观察绑定快照，已自动作废，请重新调用 inspect_desktop_windows。".into());
+                }
+                ComputerUseEngine::verify_window_alive(process_name, &binding, false).map_err(|e| {
+                    format!("目标窗口已关闭或句柄已变化（{e}），原审批已自动作废，请重新观测。")
+                })
+            }
+            "set_process_suppressed" => {
+                let pid = args["pid"]
+                    .as_u64()
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or_else(|| "审批参数缺少有效 PID".to_string())?;
+                let alive = self
+                    .tuner
+                    .snapshot()
+                    .processes
+                    .iter()
+                    .any(|p| p.pid == pid);
+                if !alive {
+                    return Err(format!("目标进程 (PID {pid}) 已退出，原审批已自动作废。"));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn reconcile_uncertain(&self, tool_name: &str, arguments_json: &str) -> ReconcileOutcome {
+        let args: serde_json::Value =
+            serde_json::from_str(arguments_json).unwrap_or_else(|_| serde_json::json!({}));
+        match tool_name {
+            "cu_operate_ui_control" => {
+                let action = args["action"].as_str().unwrap_or_default();
+                let proc_name = args["process_name"].as_str().unwrap_or_default();
+                let ctrl_name = args["control_name"].as_str().unwrap_or_default();
+                let win_title = args["window_title"].as_str();
+                let ctrl_type = args["control_type"].as_str();
+                let auto_id = args["automation_id"].as_str();
+                if action == "invoke" {
+                    return ReconcileOutcome {
+                        verdict: ReconcileVerdict::StillUncertain,
+                        detail: "按钮 invoke 操作无持久状态位，请人工检查目标窗口后再决定是否重新发起".into(),
+                    };
+                }
+                let Ok(snap) = ComputerUseEngine::inspect_window_controls(proc_name, win_title)
+                else {
+                    return ReconcileOutcome {
+                        verdict: ReconcileVerdict::StillUncertain,
+                        detail: "目标窗口当前不可见或无法读取控件，请重新打开并调用 inspect_settings_ui 对账".into(),
+                    };
+                };
+                if args["pid"]
+                    .as_u64()
+                    .is_some_and(|exp_pid| snap.pid as u64 != exp_pid)
+                    || args["hwnd_hex"]
+                        .as_str()
+                        .is_some_and(|exp_hwnd| !snap.hwnd_hex.eq_ignore_ascii_case(exp_hwnd))
+                {
+                    return ReconcileOutcome {
+                        verdict: ReconcileVerdict::StillUncertain,
+                        detail: "原目标窗口句柄或进程实例已变化，请通过 inspect_settings_ui 重新探测确认当前状态".into(),
+                    };
+                }
+                let Some(ctrl) = snap.controls.iter().find(|c| {
+                    c.name == ctrl_name
+                        && ctrl_type.is_none_or(|t| c.control_type.eq_ignore_ascii_case(t))
+                        && auto_id.is_none_or(|id| c.automation_id == id)
+                }) else {
+                    return ReconcileOutcome {
+                        verdict: ReconcileVerdict::StillUncertain,
+                        detail: "目标控件当前不在可见页面中，请先通过 inspect_settings_ui 核实页面状态".into(),
+                    };
+                };
+                if action == "toggle" {
+                    let expected = args["expected_state"].as_str();
+                    return match (&ctrl.toggle_state, expected) {
+                        (Some(cur), Some(exp)) if cur != exp => ReconcileOutcome {
+                            verdict: ReconcileVerdict::ConfirmedExecuted,
+                            detail: format!(
+                                "只读探针对账确认开关状态已变为 {cur}（原状态 {exp}），无需重复点击"
+                            ),
+                        },
+                        (Some(cur), Some(exp)) if cur == exp => ReconcileOutcome {
+                            verdict: ReconcileVerdict::ConfirmedUnchanged,
+                            detail: format!(
+                                "只读探针对账发现开关状态仍为 {cur}，确认未翻转后可重新发起审批"
+                            ),
+                        },
+                        (Some(cur), None) => ReconcileOutcome {
+                            verdict: ReconcileVerdict::StillUncertain,
+                            detail: format!("当前探测到开关状态为 {cur}，请人工核对是否已达预期"),
+                        },
+                        _ => ReconcileOutcome {
+                            verdict: ReconcileVerdict::StillUncertain,
+                            detail: "无法读取控件当前开关状态，请先核实目标界面".into(),
+                        },
+                    };
+                }
+                if action == "select" {
+                    return match ctrl.is_selected {
+                        Some(true) => ReconcileOutcome {
+                            verdict: ReconcileVerdict::ConfirmedExecuted,
+                            detail: "只读探针对账确认目标项已处于选中状态 (IsSelected=True)".into(),
+                        },
+                        Some(false) => ReconcileOutcome {
+                            verdict: ReconcileVerdict::ConfirmedUnchanged,
+                            detail: "只读探针对账发现目标项当前未选中 (IsSelected=False)".into(),
+                        },
+                        None => ReconcileOutcome {
+                            verdict: ReconcileVerdict::StillUncertain,
+                            detail: "目标控件未暴露 IsSelected 状态位，请人工确认界面".into(),
+                        },
+                    };
+                }
+                ReconcileOutcome {
+                    verdict: ReconcileVerdict::StillUncertain,
+                    detail: "请先通过 inspect_settings_ui 核实控件当前状态".into(),
+                }
+            }
+            "cu_open_windows_settings" | "cu_manage_window" => {
+                let proc_name = args["process_name"]
+                    .as_str()
+                    .unwrap_or("SystemSettings.exe");
+                let hwnd_hex = args["hwnd_hex"].as_str();
+                let snap = ComputerUseEngine::inspect_desktop();
+                let found = snap.windows.iter().find(|w| {
+                    w.process_name.eq_ignore_ascii_case(proc_name)
+                        && hwnd_hex.is_none_or(|h| w.hwnd_hex.eq_ignore_ascii_case(h))
+                });
+                match found {
+                    Some(w) => ReconcileOutcome {
+                        verdict: ReconcileVerdict::StillUncertain,
+                        detail: format!(
+                            "当前观测到窗口 {} ({}) 存活，前台={}，最小化={}",
+                            w.process_name, w.hwnd_hex, w.is_foreground, w.is_minimized
+                        ),
+                    },
+                    None => ReconcileOutcome {
+                        verdict: ReconcileVerdict::ConfirmedUnchanged,
+                        detail: format!("当前桌面上未检测到 {proc_name} 可见窗口"),
+                    },
+                }
+            }
+            "set_power_plan" => {
+                let guid = args["guid"].as_str().unwrap_or_default();
+                let state = self.tuner.snapshot();
+                match state.power_plans.iter().find(|p| p.active) {
+                    Some(active) if active.guid.eq_ignore_ascii_case(guid) => ReconcileOutcome {
+                        verdict: ReconcileVerdict::ConfirmedExecuted,
+                        detail: format!("对账确认当前激活电源计划已是 {} ({})", active.name, active.guid),
+                    },
+                    Some(active) => ReconcileOutcome {
+                        verdict: ReconcileVerdict::ConfirmedUnchanged,
+                        detail: format!("对账发现当前激活电源计划仍为 {} ({})", active.name, active.guid),
+                    },
+                    None => ReconcileOutcome {
+                        verdict: ReconcileVerdict::StillUncertain,
+                        detail: "未能读取当前激活电源计划，请先查询调优状态".into(),
+                    },
+                }
+            }
+            "apply_scene_preset" => {
+                let preset_str = args["preset"].as_str().unwrap_or_default();
+                let state = self.tuner.snapshot();
+                let active_json = serde_json::to_value(state.active_scene).unwrap_or_default();
+                if active_json.as_str() == Some(preset_str) {
+                    ReconcileOutcome {
+                        verdict: ReconcileVerdict::ConfirmedExecuted,
+                        detail: format!("对账确认当前系统场景已是 {preset_str}"),
+                    }
+                } else {
+                    ReconcileOutcome {
+                        verdict: ReconcileVerdict::ConfirmedUnchanged,
+                        detail: format!(
+                            "对账发现当前系统场景为 {}",
+                            active_json.as_str().unwrap_or("unknown")
+                        ),
                     }
                 }
-                Err(last_err)
             }
-            other => Err(format!("unsupported read-only tool: {other}")),
+            "set_startup_item_enabled" => {
+                let id = args["id"].as_str().unwrap_or_default();
+                let wanted = args["enabled"].as_bool();
+                let state = self.tuner.snapshot();
+                match (state.startup_items.iter().find(|s| s.id == id), wanted) {
+                    (Some(item), Some(exp)) if item.enabled == exp => ReconcileOutcome {
+                        verdict: ReconcileVerdict::ConfirmedExecuted,
+                        detail: format!("对账确认启动项「{}」当前 enabled={}", item.name, item.enabled),
+                    },
+                    (Some(item), _) => ReconcileOutcome {
+                        verdict: ReconcileVerdict::ConfirmedUnchanged,
+                        detail: format!("对账发现启动项「{}」当前 enabled={}", item.name, item.enabled),
+                    },
+                    (None, _) => ReconcileOutcome {
+                        verdict: ReconcileVerdict::StillUncertain,
+                        detail: "未在当前启动项列表中找到目标项，请先查询调优状态".into(),
+                    },
+                }
+            }
+            "set_process_suppressed" => {
+                let pid = args["pid"].as_u64().and_then(|v| u32::try_from(v).ok());
+                let wanted = args["suppressed"].as_bool();
+                let state = self.tuner.snapshot();
+                match (pid, wanted) {
+                    (Some(p), Some(exp)) => {
+                        let actual = state.suppressed_pids.contains(&p);
+                        if actual == exp {
+                            ReconcileOutcome {
+                                verdict: ReconcileVerdict::ConfirmedExecuted,
+                                detail: format!("对账确认 PID {p} 当前节能限制状态为 {actual}"),
+                            }
+                        } else {
+                            ReconcileOutcome {
+                                verdict: ReconcileVerdict::ConfirmedUnchanged,
+                                detail: format!("对账发现 PID {p} 当前节能限制状态仍为 {actual}"),
+                            }
+                        }
+                    }
+                    _ => ReconcileOutcome {
+                        verdict: ReconcileVerdict::StillUncertain,
+                        detail: "无法核对目标进程状态，请先刷新进程列表".into(),
+                    },
+                }
+            }
+            "apply_audit_fix" => {
+                let action_id = args["action_id"].as_str().unwrap_or_default();
+                let report = AuditEngine::run_full_audit();
+                match report
+                    .findings
+                    .iter()
+                    .find(|f| f.fix_action_id.as_deref() == Some(action_id))
+                {
+                    None => ReconcileOutcome {
+                        verdict: ReconcileVerdict::ConfirmedExecuted,
+                        detail: format!("只读体检对账确认修复项 {action_id} 已生效"),
+                    },
+                    Some(f) if f.severity == AuditSeverity::Ok => ReconcileOutcome {
+                        verdict: ReconcileVerdict::ConfirmedExecuted,
+                        detail: format!("只读体检对账确认「{}」当前状态正常（{}）", f.title, f.current_value),
+                    },
+                    Some(f) => ReconcileOutcome {
+                        verdict: ReconcileVerdict::ConfirmedUnchanged,
+                        detail: format!("只读体检对账发现「{}」当前值仍为 {}", f.title, f.current_value),
+                    },
+                }
+            }
+            _ => ReconcileOutcome {
+                verdict: ReconcileVerdict::StillUncertain,
+                detail: "该操作具有非幂等副作用，请先核查安全账本与系统当前状态后再决定是否重新发起".into(),
+            },
         }
     }
 
@@ -887,26 +1326,10 @@ impl AiToolRuntime for Dispatcher {
                 let uri = args["uri"]
                     .as_str()
                     .ok_or_else(|| "missing uri".to_string())?;
-                let res =
-                    ComputerUseEngine::open_windows_settings(uri).map_err(|e| e.to_string())?;
-                let entry_id = self
-                    .ledger
-                    .record_applied(NewLedgerRecord {
-                        checkpoint_id: None,
-                        category: LedgerCategory::ComputerUse,
-                        title: "桌面操控 · 打开 Windows 设置".into(),
-                        target: res.target.clone(),
-                        previous_value: res.before_state.clone(),
-                        applied_value: res.summary.clone(),
-                        reversible: false,
-                        auto_restore_on_crash: false,
-                    })
-                    .ok()
-                    .map(|e| e.id);
-                Ok(ToolExecutionOutcome {
-                    message: res.summary,
-                    ledger_entry_id: entry_id,
-                })
+                self.finish_computer_use(
+                    "桌面操控 · 打开 Windows 设置".into(),
+                    ComputerUseEngine::open_windows_settings(uri),
+                )
             }
             "cu_operate_ui_control" => {
                 let process_name = args["process_name"]
@@ -918,38 +1341,23 @@ impl AiToolRuntime for Dispatcher {
                 let action = args["action"]
                     .as_str()
                     .ok_or_else(|| "missing action".to_string())?;
-                let binding = |key: &str| {
-                    args.get(key)
-                        .map(|v| v.as_str().ok_or_else(|| format!("invalid {key}")))
-                        .transpose()
-                };
-                let res = ComputerUseEngine::operate_ui_control_verified(
-                    process_name,
-                    binding("window_title")?,
-                    control_name,
-                    binding("control_type")?,
-                    action,
-                    binding("expected_state")?,
+                let binding = parse_control_binding(&args)?;
+                if binding.hwnd_hex.is_none()
+                    || binding.pid.is_none()
+                    || binding.window_title.is_none()
+                    || binding.control_type.is_none()
+                {
+                    return Err("缺少强制观察绑定快照（hwnd/pid/window_title/control_type），请先探测控件后再生成审批卡".into());
+                }
+                self.finish_computer_use(
+                    format!("桌面操控 · {action} {control_name}"),
+                    ComputerUseEngine::operate_ui_control_bound(
+                        process_name,
+                        control_name,
+                        action,
+                        &binding,
+                    ),
                 )
-                .map_err(|e| e.to_string())?;
-                let entry_id = self
-                    .ledger
-                    .record_applied(NewLedgerRecord {
-                        checkpoint_id: None,
-                        category: LedgerCategory::ComputerUse,
-                        title: format!("桌面操控 · {action} {control_name}"),
-                        target: res.target.clone(),
-                        previous_value: res.before_state.clone(),
-                        applied_value: res.after_state.clone().unwrap_or_else(|| res.summary.clone()),
-                        reversible: false,
-                        auto_restore_on_crash: false,
-                    })
-                    .ok()
-                    .map(|e| e.id);
-                Ok(ToolExecutionOutcome {
-                    message: res.summary,
-                    ledger_entry_id: entry_id,
-                })
             }
             "cu_manage_window" => {
                 let process_name = args["process_name"]
@@ -958,26 +1366,14 @@ impl AiToolRuntime for Dispatcher {
                 let action = args["action"]
                     .as_str()
                     .ok_or_else(|| "missing action".to_string())?;
-                let res = ComputerUseEngine::manage_window(process_name, None, action)
-                    .map_err(|e| e.to_string())?;
-                let entry_id = self
-                    .ledger
-                    .record_applied(NewLedgerRecord {
-                        checkpoint_id: None,
-                        category: LedgerCategory::ComputerUse,
-                        title: format!("桌面操控 · 窗口 {action}"),
-                        target: res.target.clone(),
-                        previous_value: res.before_state.clone(),
-                        applied_value: res.summary.clone(),
-                        reversible: false,
-                        auto_restore_on_crash: false,
-                    })
-                    .ok()
-                    .map(|e| e.id);
-                Ok(ToolExecutionOutcome {
-                    message: res.summary,
-                    ledger_entry_id: entry_id,
-                })
+                let binding = parse_window_binding(&args)?;
+                if binding.hwnd_hex.is_none() || binding.pid.is_none() {
+                    return Err("缺少强制窗口观察绑定快照（hwnd/pid），请先观测桌面窗口后再生成审批卡".into());
+                }
+                self.finish_computer_use(
+                    format!("桌面操控 · 窗口 {action}"),
+                    ComputerUseEngine::manage_window_bound(process_name, action, &binding),
+                )
             }
             other => Err(format!("unsupported approved write tool: {other}")),
         }
@@ -1300,5 +1696,111 @@ mod tests {
             dispatcher.activity.lock().unwrap().0,
             CoreActivityState::Idle
         );
+    }
+
+    #[test]
+    fn daemon_enforces_bound_cu_evidence_gate_and_crash_restart_reconciliation() {
+        use jarvis_protocol::AiApprovalStatus;
+
+        let dir = TestDirectory::new().unwrap();
+        let d1 = Dispatcher::new(dir.0.clone(), "noca-d1".into(), true).unwrap();
+
+        // 1) Execution boundary rejects unbound Computer Use mutations even if called directly.
+        assert!(d1
+            .execute_approved(
+                "cu_operate_ui_control",
+                r#"{"process_name":"SystemSettings.exe","control_name":"游戏模式","action":"toggle"}"#
+            )
+            .unwrap_err()
+            .contains("缺少强制观察绑定快照"));
+        assert!(d1
+            .execute_approved(
+                "cu_manage_window",
+                r#"{"process_name":"SystemSettings.exe","action":"minimize"}"#
+            )
+            .unwrap_err()
+            .contains("缺少强制窗口观察绑定快照"));
+
+        // 2) Deterministic post-condition evidence gate in finish_computer_use:
+        //    - Unchanged (ok=false) fails without polluting the ledger.
+        let unchanged_err = d1
+            .finish_computer_use(
+                "测试开关".into(),
+                Ok(ComputerUseActionOutcome {
+                    ok: false,
+                    verification: ActionVerification::Unchanged,
+                    target: "SystemSettings.exe / 游戏模式".into(),
+                    summary: "状态未变化（仍为 Off）".into(),
+                    before_state: Some("Off".into()),
+                    after_state: Some("Off".into()),
+                    evidence: Some("toggle_state unchanged: Off".into()),
+                }),
+            )
+            .unwrap_err();
+        assert!(unchanged_err.contains("后置证据核验未通过"));
+        assert!(d1.ledger.snapshot().entries.is_empty());
+
+        //    - Uncertain error or unreadable toggle post-state propagates [UNCERTAIN] marker.
+        let timeout_err = d1
+            .finish_computer_use(
+                "测试超时".into(),
+                Err(ComputerUseError::Uncertain("UIA 8s 超时".into())),
+            )
+            .unwrap_err();
+        assert!(timeout_err.starts_with(jarvis_ai::UNCERTAIN_OUTCOME_PREFIX));
+        assert!(d1.ledger.snapshot().entries.is_empty());
+
+        //    - Verified vs SubmittedUnverified outcomes record truthful badges in Ledger.
+        let verified_out = d1
+            .finish_computer_use(
+                "测试已证实".into(),
+                Ok(ComputerUseActionOutcome {
+                    ok: true,
+                    verification: ActionVerification::Verified,
+                    target: "SystemSettings.exe / 游戏模式".into(),
+                    summary: "已切换控件状态并核验生效（Off -> On）".into(),
+                    before_state: Some("Off".into()),
+                    after_state: Some("On".into()),
+                    evidence: Some("toggle_state: Off -> On".into()),
+                }),
+            )
+            .unwrap();
+        assert!(verified_out.message.starts_with("[后置核验已证实]"));
+        let entry = d1
+            .ledger
+            .get_entry(verified_out.ledger_entry_id.as_deref().unwrap())
+            .unwrap();
+        assert!(entry.applied_value.contains("[后置核验已证实]"));
+
+        // 3) Create a real Pending approval via offline mode, then restart Dispatcher -> auto-expired!
+        let DaemonResponse::AiReply(reply) = d1
+            .dispatch(DaemonRequest::SendAiMessage {
+                prompt: "切换到专注模式".into(),
+                include_system_context: false,
+            })
+            .unwrap()
+        else {
+            panic!("expected AiReply");
+        };
+        assert_eq!(reply.message.approvals[0].status, AiApprovalStatus::Pending);
+        drop(d1);
+
+        let d2 = Dispatcher::new(dir.0.clone(), "noca-d2".into(), true).unwrap();
+        let DaemonResponse::AiHistory(hist) = d2.dispatch(DaemonRequest::GetAiHistory).unwrap()
+        else {
+            panic!("expected AiHistory");
+        };
+        assert_eq!(hist[1].approvals[0].status, AiApprovalStatus::Expired);
+        assert!(hist[1].approvals[0]
+            .result_message
+            .as_deref()
+            .unwrap()
+            .contains("守护进程已重启"));
+
+        // 4) Read-only scene reconciliation reports truthful current scene verdict.
+        let rec_match = d2.reconcile_uncertain("apply_scene_preset", r#"{"preset":"balanced"}"#);
+        assert_eq!(rec_match.verdict, ReconcileVerdict::ConfirmedExecuted);
+        let rec_diff = d2.reconcile_uncertain("apply_scene_preset", r#"{"preset":"focus"}"#);
+        assert_eq!(rec_diff.verdict, ReconcileVerdict::ConfirmedUnchanged);
     }
 }

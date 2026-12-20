@@ -576,6 +576,8 @@ pub enum AiApprovalStatus {
     Rejected,
     Executed,
     Failed,
+    Uncertain,
+    Expired,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -590,6 +592,10 @@ pub struct AiPendingApproval {
     pub status: AiApprovalStatus,
     pub result_message: Option<String>,
     pub ledger_entry_id: Option<String>,
+    #[serde(default)]
+    pub created_at_ms: u64,
+    #[serde(default)]
+    pub expires_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

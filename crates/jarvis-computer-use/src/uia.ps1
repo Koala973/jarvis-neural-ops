@@ -49,6 +49,7 @@ try {
     $action = $env:JARVIS_CU_ACTION
     $wanted = $env:JARVIS_CU_CONTROL_NAME
     $wantedType = $env:JARVIS_CU_CONTROL_TYPE
+    $wantedId = $env:JARVIS_CU_AUTOMATION_ID
     $denied = $env:JARVIS_CU_DENIED.Split('|')
     if ($action -ne 'inspect') { CheckName $wanted }
     $writable = $env:JARVIS_CU_WRITABLE.Split('|')
@@ -69,6 +70,7 @@ try {
         if ($action -ne 'inspect') {
             if (![string]::Equals($name, $wanted, [StringComparison]::Ordinal)) { continue }
             if ($wantedType -and ![string]::Equals($type, $wantedType, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($wantedId -and ![string]::Equals($item.Current.AutomationId, $wantedId, [StringComparison]::Ordinal)) { continue }
             CheckName $name
             if ($null -ne $target) { Finish ambiguous }
             $target = $item
@@ -105,7 +107,26 @@ try {
     $actual = $target.Current.Name
     CheckName $actual
     if (![string]::Equals($actual, $wanted, [StringComparison]::Ordinal) -or (TypeName $target) -ne $matchedType) { Finish forbidden }
+    if ($wantedId -and ![string]::Equals($target.Current.AutomationId, $wantedId, [StringComparison]::Ordinal)) { Finish changed }
     if (!$target.Current.IsEnabled) { Finish disabled }
+    if ($env:JARVIS_CU_EXPECTED_BOUNDS) {
+        $rect = $target.Current.BoundingRectangle
+        if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) { Finish changed }
+        $eb = $env:JARVIS_CU_EXPECTED_BOUNDS.Split(',') | ForEach-Object { [int]$_ }
+        if ($eb.Count -eq 4) {
+            $actualBounds = @([int]$rect.Left, [int]$rect.Top, [int]$rect.Right, [int]$rect.Bottom)
+            for ($bi = 0; $bi -lt 4; $bi++) {
+                if ([Math]::Abs($actualBounds[$bi] - $eb[$bi]) -gt 48) { Finish changed }
+            }
+        }
+    }
+    if ($env:JARVIS_CU_EXPECTED_SELECTED) {
+        $sel = $null
+        if (!$target.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sel)) { Finish changed }
+        $selState = $sel.Current.IsSelected.ToString()
+        if ($selState -cne $env:JARVIS_CU_EXPECTED_SELECTED) { Finish changed }
+        if ($action -eq 'select') { $before = $selState }
+    }
     if ($matchedType -eq 'Custom' -or $env:JARVIS_CU_EXPECTED) {
         $toggle = $null
         if (!$target.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$toggle)) {
@@ -122,9 +143,21 @@ try {
         'select' { $pattern.Select() }
         'focus'  { $target.SetFocus() }
     }
-    # Invoking a button can destroy its originating view.
+    # Invoking a button can destroy its originating view; toggles in XAML may settle asynchronously.
     $after = $null
-    try { $after = ReadValue $target } catch {}
+    if ($action -eq 'focus') {
+        try {
+            $after = if ($target.Current.HasKeyboardFocus) { 'Focused' } else { ReadValue $target }
+        } catch {}
+    } else {
+        for ($attempt = 0; $attempt -lt 4; $attempt++) {
+            try { $after = ReadValue $target } catch { $after = $null; break }
+            if ($action -notin @('toggle', 'select')) { break }
+            if ($null -ne $after -and $after -cne $before) { break }
+            if ($action -eq 'select' -and $after -ceq 'True') { break }
+            if ($attempt -lt 3) { [Threading.Thread]::Sleep(45) }
+        }
+    }
     Finish action @{before_state = $before; after_state = $after}
 } catch {
     Finish error @{line=$_.InvocationInfo.ScriptLineNumber}

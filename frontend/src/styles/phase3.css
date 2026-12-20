@@ -982,8 +982,9 @@
   box-shadow: inset 3px 0 0 var(--jv-risk), inset 0 0 0 1px var(--jv-line-strong), inset 0 -2px 0 var(--jv-risk);
 }
 
-.jv-approval.status-rejected {
-  opacity: 0.8;
+.jv-approval.status-rejected,
+.jv-approval.status-expired {
+  opacity: 0.78;
 }
 
 .jv-approval-top {
@@ -1018,7 +1019,9 @@
 .jv-approval-status.pending { box-shadow: inset 0 0 0 1px var(--jv-line-strong), inset 0 -1.5px 0 var(--jv-red); }
 .jv-approval-status.executed { color: var(--jv-safe-ink); box-shadow: inset 0 0 0 1px rgba(63, 163, 116, 0.4); }
 .jv-approval-status.approved { color: var(--jv-amber-ink); }
-.jv-approval-status.rejected { color: var(--jv-ink-3); }
+.jv-approval-status.uncertain { color: var(--jv-amber-ink); box-shadow: inset 0 0 0 1px rgba(217, 155, 38, 0.45); }
+.jv-approval-status.rejected,
+.jv-approval-status.expired { color: var(--jv-ink-3); }
 .jv-approval-status.failed { color: var(--jv-red-ink); box-shadow: inset 0 0 0 1px rgba(224, 74, 58, 0.45); }
 
 .jv-approval-title {
@@ -1097,8 +1100,10 @@
 }
 
 .jv-approval-result.executed { box-shadow: inset 2px 0 0 var(--jv-safe); }
+.jv-approval-result.uncertain { box-shadow: inset 2px 0 0 var(--jv-amber); color: var(--jv-amber-ink); }
 .jv-approval-result.failed { box-shadow: inset 2px 0 0 var(--jv-red); color: var(--jv-red-ink); }
-.jv-approval-result.rejected { color: var(--jv-ink-2); }
+.jv-approval-result.rejected,
+.jv-approval-result.expired { color: var(--jv-ink-2); }
 
 .jv-approval-result-msg {
   display: inline-flex;
