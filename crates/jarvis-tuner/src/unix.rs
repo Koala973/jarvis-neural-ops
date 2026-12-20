@@ -4,10 +4,47 @@ use std::{collections::HashMap, process::Command};
 use sysinfo::{Pid, System};
 pub(super) mod memory {
     use super::*;
+    fn vm_stat_available() -> Option<u64> {
+        let out = Command::new("/usr/bin/vm_stat").output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut page_size = 4096_u64;
+        let mut reclaimable_pages = 0_u64;
+        for line in text.lines() {
+            if let Some(idx) = line.find("page size of ") {
+                if let Some(num) = line[idx + 13..].split_whitespace().next() {
+                    if let Ok(ps) = num.parse::<u64>() {
+                        page_size = ps;
+                    }
+                }
+                continue;
+            }
+            let Some((k, v)) = line.split_once(':') else {
+                continue;
+            };
+            if matches!(
+                k.trim(),
+                "Pages free" | "Pages inactive" | "Pages speculative" | "Pages purgeable"
+            ) {
+                if let Ok(pages) = v.trim().trim_end_matches('.').parse::<u64>() {
+                    reclaimable_pages = reclaimable_pages.saturating_add(pages);
+                }
+            }
+        }
+        (reclaimable_pages > 0).then(|| reclaimable_pages.saturating_mul(page_size))
+    }
     pub(crate) fn sample() -> Result<(u64, u64), TunerError> {
         let mut s = System::new();
         s.refresh_memory();
-        Ok((s.available_memory(), s.total_memory()))
+        let total = s.total_memory();
+        let mut avail = s.available_memory();
+        if avail == 0 {
+            avail = vm_stat_available()
+                .unwrap_or_else(|| s.free_memory().max(total.saturating_sub(s.used_memory())));
+        }
+        Ok((avail.min(total), total))
     }
     pub(crate) fn purge(
         _: &Processes,
